@@ -5,7 +5,7 @@ from unittest import mock
 import requests
 from django.test import RequestFactory, SimpleTestCase
 
-from netbox_site_geodata.services import NoGeocodingResultError, geocode_address, geocoder
+from netbox_site_geodata.services import NoGeocodingResultError, address_variants, geocode_address, geocoder
 from netbox_site_geodata.services.matching import matches_swiss_label
 from netbox_site_geodata.views import GeocodeSiteAddressView
 
@@ -51,10 +51,28 @@ class MatchTest(SimpleTestCase):
                 self.assertFalse(matches_swiss_label(address, label))
 
 
+class VariantsTest(SimpleTestCase):
+    def test_building_name(self):
+        short = "Bundesgasse 3\n3003 Bern"
+        self.assertEqual(address_variants(f"Bundeshaus West\r\n{short}")[1:], [short])
+        self.assertEqual(address_variants(f"Bundeshaus West\n{short}\nSwitzerland")[1:], [f"{short}\nSwitzerland"])
+
+    def test_first_line_stays(self):
+        for address in (
+            "Bundesgasse 3\n3003 Bern",
+            "Bundesgasse 3\n3003 Bern\nSwitzerland",
+            "Bundesgasse 3\nPostfach 12\n3003 Bern",
+            "Bundeshaus\nBundesgasse\n3003 Bern",
+            "Bundeshaus, Bundesgasse 3, 3003 Bern",
+        ):
+            with self.subTest(address):
+                self.assertEqual(address_variants(address), [address])
+
+
 class FallbackTest(SimpleTestCase):
-    def geocode(self, address, label, nominatim):
+    def geocode(self, address, label, nominatim, payloads=None):
         geoadmin = {"results": [{"attrs": {"lat": 47.1, "lon": 8.3, "label": label}}]}
-        responses = [mock.Mock(**{"json.return_value": p}) for p in (geoadmin, nominatim)]
+        responses = [mock.Mock(**{"json.return_value": p}) for p in payloads or (geoadmin, nominatim)]
         config = {"providers": [GEOADMIN, NOMINATIM], "request_timeout": 8, "user_agent": "test", "referer": ""}
         config.update(connect_timeout=1, proxies=None, tls_strict=True)
         with (
@@ -80,7 +98,15 @@ class FallbackTest(SimpleTestCase):
     def test_no_match_anywhere(self):
         result, calls = self.geocode("Pariser Platz 1, 10117 Berlin", "Wagmattplatz 1 <b>6035 Perlen</b>", [])
         self.assertIsInstance(result, NoGeocodingResultError)
-        self.assertEqual(calls, 2)
+        self.assertEqual((result.providers, calls), (["geoadmin", "nominatim"], 2))
+
+    def test_second_try_without_building_name(self):
+        # Rejected with and without the first line, then Nominatim finds the second variant only
+        address = "Titanic\nHodlerstrasse 8\n3011 Bern"
+        wrong = {"results": [{"attrs": {"lat": 47.1, "lon": 8.3, "label": "Wagmattplatz 1 <b>6035 Perlen</b>"}}]}
+        right = {"results": [{"attrs": {"lat": 46.9, "lon": 7.4, "label": "Hodlerstrasse 8 <b>3011 Bern</b>"}}]}
+        result, calls = self.geocode(address, None, None, [wrong, right])
+        self.assertEqual((result.label, calls), ("Hodlerstrasse 8 3011 Bern", 2))
 
 
 class BrowserFallbackTest(SimpleTestCase):
@@ -94,11 +120,18 @@ class BrowserFallbackTest(SimpleTestCase):
             "connect_timeout": 1,
         }
         store = {}
-        cache = SimpleNamespace(get=store.get, set=lambda key, value, timeout: store.update({key: value}))
+        self.slots = {"free": True}
+        cache = SimpleNamespace(
+            get=store.get,
+            set=lambda key, value, timeout: store.update({key: value}),
+            add=lambda key, value, timeout: self.slots["free"],
+        )
         error = requests.ConnectionError("Network is unreachable")
         for patcher in (
             mock.patch.object(geocoder, "cache", cache),
+            mock.patch("netbox_site_geodata.views.cache", cache),
             mock.patch.object(geocoder, "get_plugin_config", self.get_config),
+            mock.patch("netbox_site_geodata.views.get_plugin_config", self.get_config),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -174,3 +207,14 @@ class BrowserFallbackTest(SimpleTestCase):
         self.assertEqual(self.post(address=self.address, provider="nope", payload=payload)[0], 502)
         for bad in (None, [], "x", 1):
             self.assertEqual(self.post(address=self.address, provider="geoadmin", payload=bad)[0], 404)
+
+    def test_bulk(self):
+        self.config["bulk_providers"] = ["geoadmin"]
+        status, data = self.post(address=self.address, bulk=True)
+        self.assertEqual((status, [x["provider"] for x in data["browser_lookups"]]), (200, ["geoadmin"]))
+        self.slots["free"] = False
+        self.assertEqual(self.post(address=self.address, bulk=True)[0], 429)
+        # Evaluating a response of the browser is not a request to a provider
+        payload = {"results": []}
+        status, data = self.post(address=self.address, provider="geoadmin", payload=payload, bulk=True)
+        self.assertEqual((status, data["providers"]), (404, ["geoadmin"]))

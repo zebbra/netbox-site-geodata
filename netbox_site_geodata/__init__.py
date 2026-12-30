@@ -5,7 +5,7 @@ class NetboxSiteGeodataPluginConfig(PluginConfig):
     name = "netbox_site_geodata"
     verbose_name = "NetBox Site Geodata"
     description = "Fetch and populate site coordinates from the physical address"
-    version = "0.2.2"
+    version = "0.3.0"
     base_url = "site-geodata"
     min_version = "3.5.0"
     author = "Simon Obi"
@@ -53,9 +53,17 @@ class NetboxSiteGeodataPluginConfig(PluginConfig):
         "user_agent": "netbox-site-geodata",
         "contact_email": "",
         "referer": "",
-        "script_batch_size": 100,
-        "script_sleep_seconds": 2,
+        # Bulk lookup from the site list
+        "bulk_providers": ["geoadmin"],
+        "bulk_interval": 1.5,  # seconds between requests, for all users together
+        "bulk_max_sites": 500,
     }
+
+    def ready(self):
+        super().ready()
+        from . import bulk
+
+        bulk.add_bulk_action()
 
 
 config = NetboxSiteGeodataPluginConfig

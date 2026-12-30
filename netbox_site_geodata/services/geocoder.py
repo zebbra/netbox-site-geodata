@@ -1,5 +1,6 @@
 import logging
 import ssl
+import time
 import zlib
 from decimal import Decimal, InvalidOperation
 from typing import Any, NamedTuple
@@ -37,7 +38,9 @@ class GeocodingError(Exception):
 
 
 class NoGeocodingResultError(GeocodingError):
-    pass
+    def __init__(self, message: str, providers: list[str] | None = None):
+        super().__init__(message)
+        self.providers = providers or []  # who was asked
 
 
 class ProviderUnreachableError(GeocodingError):
@@ -55,6 +58,36 @@ class GeocodingResult(NamedTuple):
 
 # Skip an unreachable provider for a while instead of running into the timeout on every click
 UNREACHABLE_CACHE_SECONDS = 900
+
+# Seconds between two requests, for all users together. Used when a provider has no min_interval in its config.
+# Nominatim: https://operations.osmfoundation.org/policies/nominatim/
+DEFAULT_MIN_INTERVAL = {"nominatim": 1}
+
+
+def address_variants(address: str) -> list[str]:
+    """
+    The address, and the address without its first line if that is a building name: no digit in it, and still
+    a street with number and a city with postal code on lines of their own.
+    """
+    address = address.strip()
+    lines = [line.strip() for line in address.splitlines() if line.strip()]
+    if len(lines) < 3 or any(c.isdigit() for c in lines[0]):
+        return [address]
+    if sum(any(c.isdigit() for c in line) for line in lines[1:]) < 2:
+        return [address]
+    return [address, "\n".join(lines[1:])]
+
+
+def _wait_for_slot(provider: dict):
+    name = provider.get("name", "unknown")
+    interval = provider.get("min_interval", DEFAULT_MIN_INTERVAL.get(name, 0))
+    if not interval:
+        return
+    deadline = time.monotonic() + 3 * interval
+    while not cache.add(f"netbox_site_geodata:slot:{name}", True, interval):
+        if time.monotonic() > deadline:
+            raise GeocodingError("too many requests at the moment, try again")
+        time.sleep(0.1)
 
 
 def _to_decimal(raw_value: str, field_name: str) -> Decimal:
@@ -179,6 +212,7 @@ def _query_provider(address: str, provider: dict, default_timeout: int, default_
         if api_key_param:
             params[str(api_key_param)] = api_key
 
+    _wait_for_slot(provider)
     try:
         response = _send(
             method=method,
@@ -266,27 +300,32 @@ def _providers_from_legacy_config() -> list[dict]:
     return [providers_map[name] for name in provider_order if name in providers_map]
 
 
-def _get_providers() -> list[dict]:
+def _get_providers(names: list[str] | None = None) -> list[dict]:
     providers = get_plugin_config("netbox_site_geodata", "providers", None) or _providers_from_legacy_config()
     if not isinstance(providers, list) or not providers:
         raise GeocodingError("No geocoding providers configured.")
+    if names is not None:
+        providers = [provider for provider in providers if provider.get("name", "unknown") in names]
+        if not providers:
+            raise GeocodingError(f"None of these providers is configured: {', '.join(names)}")
     return providers
 
 
-def get_browser_lookups(address: str, position: int = 0) -> list[dict]:
+def get_browser_lookups(address: str, position: int = 0, names: list[str] | None = None) -> list[dict]:
     """
     Requests the browser can send itself, from the given provider on. Only plain GET requests:
     API keys and custom headers must not reach the browser.
     """
     lookups = []
-    for provider in _get_providers()[position:]:
+    for provider in _get_providers(names)[position:]:
         if str(provider.get("method", "GET")).upper() != "GET":
             continue
         if any(provider.get(key) for key in ("api_key", "headers", "json_body")):
             continue
-        params = _render_template(provider.get("params", {}), address, "")
-        url = requests.Request("GET", provider.get("url"), params=params).prepare().url
-        lookups.append({"provider": provider.get("name", "unknown"), "url": url})
+        for variant in address_variants(address):
+            params = _render_template(provider.get("params", {}), variant, "")
+            url = requests.Request("GET", provider.get("url"), params=params).prepare().url
+            lookups.append({"provider": provider.get("name", "unknown"), "url": url, "address": variant})
     return lookups
 
 
@@ -294,11 +333,26 @@ def read_browser_response(address: str, provider_name: str, payload: Any) -> Geo
     """Evaluate a provider response fetched by the browser, with the same checks as for our own requests."""
     for provider in _get_providers():
         if provider.get("name", "unknown") == provider_name:
-            return _extract_result(payload, provider, address)
+            try:
+                return _extract_result(payload, provider, address)
+            except NoGeocodingResultError as exc:
+                raise NoGeocodingResultError(str(exc), [provider_name]) from exc
     raise GeocodingError(f"Unknown provider '{provider_name}'")
 
 
-def geocode_address(address: str, stop_if_unreachable: bool = False) -> GeocodingResult:
+def _ask(provider: dict, address: str, timeout: int, headers: dict) -> GeocodingResult:
+    variants = address_variants(address)
+    for variant in variants[:-1]:
+        try:
+            return _query_provider(variant, provider, timeout, headers)
+        except NoGeocodingResultError:
+            pass
+    return _query_provider(variants[-1], provider, timeout, headers)
+
+
+def geocode_address(
+    address: str, stop_if_unreachable: bool = False, names: list[str] | None = None
+) -> GeocodingResult:
     """With stop_if_unreachable, raise ProviderUnreachableError instead of asking the next provider."""
     if not address or not address.strip():
         raise GeocodingError("Address is empty")
@@ -306,7 +360,7 @@ def geocode_address(address: str, stop_if_unreachable: bool = False) -> Geocodin
     request_timeout = get_plugin_config("netbox_site_geodata", "request_timeout", 8)
     user_agent = get_plugin_config("netbox_site_geodata", "user_agent", "netbox-site-geodata")
     referer = get_plugin_config("netbox_site_geodata", "referer", "")
-    providers = _get_providers()
+    providers = _get_providers(names)
 
     headers = {
         "User-Agent": user_agent,
@@ -320,7 +374,7 @@ def geocode_address(address: str, stop_if_unreachable: bool = False) -> Geocodin
     for position, provider in enumerate(providers):
         provider_name = provider.get("name", "unknown")
         try:
-            return _query_provider(address, provider, request_timeout, headers)
+            return _ask(provider, address, request_timeout, headers)
         except NoGeocodingResultError as exc:
             no_result_count += 1
             errors.append(f"{provider_name}: {exc}")
@@ -333,5 +387,6 @@ def geocode_address(address: str, stop_if_unreachable: bool = False) -> Geocodin
 
     joined_errors = "; ".join(errors) if errors else "No geocoding provider configured."
     if no_result_count == len(providers):
-        raise NoGeocodingResultError(f"No geocoding result found. {joined_errors}")
+        asked = [provider.get("name", "unknown") for provider in providers]
+        raise NoGeocodingResultError(f"No geocoding result found. {joined_errors}", asked)
     raise GeocodingError(f"All geocoding providers failed. {joined_errors}")
