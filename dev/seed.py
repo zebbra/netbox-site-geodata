@@ -1,5 +1,13 @@
 # Demo sites: public places in Switzerland and abroad. Idempotent.
-from dcim.models import Site
+from dcim.models import Region, Site
+
+
+def region(name, parent=None):
+    return Region.objects.get_or_create(slug=name.lower(), defaults={"name": name, "parent": parent})[0]
+
+
+switzerland, abroad = region("Switzerland"), region("Abroad")
+regions = {"Germany": region("Germany", abroad), "France": region("France", abroad), "USA": region("USA", abroad)}
 
 for name, address, coordinates in (
     ("Bundeshaus", "Bundesplatz 3\n3003 Bern", None),
@@ -14,6 +22,13 @@ for name, address, coordinates in (
     slug = name.lower().replace(" ", "-").replace("ü", "ue")
     latitude, longitude = coordinates or (None, None)
     Site.objects.get_or_create(
-        slug=slug, defaults={"name": name, "physical_address": address, "latitude": latitude, "longitude": longitude}
+        slug=slug,
+        defaults={
+            "name": name,
+            "region": regions.get(address.splitlines()[-1], switzerland),
+            "physical_address": address,
+            "latitude": latitude,
+            "longitude": longitude,
+        },
     )
 print("seeded")

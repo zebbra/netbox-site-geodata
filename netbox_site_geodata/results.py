@@ -14,6 +14,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from netbox.plugins import get_plugin_config
 
+from .regions import provider_names
 from .services import address_variants
 
 
@@ -47,18 +48,13 @@ def _get(user, *parts) -> dict | None:
 
 
 def remember(address: str, names: list[str] | None, user, status: int, data: dict, from_browser: bool):
-    """names: the providers of a bulk lookup, None for the form."""
+    """names: the providers that were allowed for this search, None for all."""
     if not (timeout := _timeout()):
         return
     entry = {"status": status, "data": {**data, "cached": timezone.now().isoformat()}}
     cache.set(_keys(user, *_address_parts(address, names))[from_browser], entry, timeout)
     if status == 200:
         cache.set(_keys(user, *_coordinate_parts(data["latitude"], data["longitude"]))[from_browser], entry, timeout)
-
-
-def bulk_names(fallback: bool = False) -> list[str]:
-    key = "bulk_fallback_providers" if fallback else "bulk_providers"
-    return get_plugin_config("netbox_site_geodata", key, None) or []
 
 
 def recall(address: str, names: list[str] | None, user) -> dict | None:
@@ -72,12 +68,11 @@ def recall_for_site(site, user) -> tuple[dict | None, bool]:
         return entry, True
     if not site.physical_address:
         return None, False
-    searches = [None, bulk_names(), bulk_names(fallback=True)]
-    entries = [entry for names in searches if (entry := recall(site.physical_address, names, user))]
+    entry = recall(site.physical_address, provider_names(site.region), user)
     # The coordinates are there, so an unsuccessful search does not matter any more
-    entries = [entry for entry in entries if entry["status"] == 200 or not has_coordinates]
-    # A hit matters more than a newer search elsewhere without one
-    return max(entries, key=lambda entry: (entry["status"] == 200, entry["data"]["cached"]), default=None), False
+    if entry and entry["status"] != 200 and has_coordinates:
+        entry = None
+    return entry, False
 
 
 def describe(entry: dict, saved: bool) -> str:

@@ -122,6 +122,7 @@ class BrowserFallbackTest(SimpleTestCase):
         }
         store = {}
         self.user = 1
+        self.region = None
         self.slots = {"free": True}
         cache = SimpleNamespace(
             get=store.get,
@@ -134,6 +135,8 @@ class BrowserFallbackTest(SimpleTestCase):
             mock.patch("netbox_site_geodata.views.cache", cache),
             mock.patch("netbox_site_geodata.results.cache", cache),
             mock.patch("netbox_site_geodata.results.get_plugin_config", self.get_config),
+            mock.patch("netbox_site_geodata.regions.get_plugin_config", self.get_config),
+            mock.patch.object(GeocodeSiteAddressView, "_get_region", lambda view, request, data: self.region),
             mock.patch.object(geocoder, "get_plugin_config", self.get_config),
             mock.patch("netbox_site_geodata.views.get_plugin_config", self.get_config),
         ):
@@ -213,9 +216,8 @@ class BrowserFallbackTest(SimpleTestCase):
             self.assertEqual(self.post(address=self.address, provider="geoadmin", payload=bad)[0], 404)
 
     def test_bulk(self):
-        self.config["bulk_providers"] = ["geoadmin"]
         status, data = self.post(address=self.address, bulk=True)
-        self.assertEqual((status, [x["provider"] for x in data["browser_lookups"]]), (200, ["geoadmin"]))
+        self.assertEqual((status, [x["provider"] for x in data["browser_lookups"]]), (200, ["geoadmin", "nominatim"]))
         self.slots["free"] = False
         self.assertEqual(self.post(address=self.address, bulk=True)[0], 429)
         # Evaluating a response of the browser is not a request to a provider
@@ -228,7 +230,7 @@ class BrowserFallbackTest(SimpleTestCase):
         self.request.return_value = mock.Mock(**{"json.return_value": payload})
 
     def test_bulk_remembers_results(self):
-        self.config.update(bulk_providers=["geoadmin"], cache_days=30)
+        self.config.update(providers=[GEOADMIN], cache_days=30)
         attrs = {"lat": 46.9467735, "lon": 7.4441919, "label": "Bundesplatz 3 <b>3011 Bern</b>"}
         for address, payload, expected in (
             (self.address, {"results": [{"attrs": attrs}]}, 200),
@@ -251,12 +253,12 @@ class BrowserFallbackTest(SimpleTestCase):
                 self.assertNotIn("cached", self.post(address=address)[1])
 
     def test_bulk_does_not_remember_errors(self):
-        self.config.update(bulk_providers=["geoadmin"], fetch_order=["backend"])
+        self.config.update(providers=[GEOADMIN], fetch_order=["backend"])
         self.assertEqual(self.post(address=self.address, bulk=True)[0], 502)
         self.assertEqual(self.post(address=self.address, bulk=True)[0], 502)
 
     def test_bulk_browser_results_are_per_user(self):
-        self.config.update(bulk_providers=["geoadmin"], fetch_order=["browser"])
+        self.config.update(providers=[GEOADMIN], fetch_order=["browser"])
         original = "Titanic\nXyzweg 9\n3003 Bern"
         answer = {"original": original, "provider": "geoadmin", "payload": {"results": []}, "bulk": True}
         self.post(address=original, **answer)
@@ -269,7 +271,9 @@ class BrowserFallbackTest(SimpleTestCase):
         self.assertIn("browser_lookups", self.post(address=original, bulk=True)[1])
 
     def recall(self, address, latitude=None, longitude=None, user=1):
-        site = SimpleNamespace(physical_address=address, latitude=latitude, longitude=longitude)
+        site = SimpleNamespace(
+            physical_address=address, latitude=latitude, longitude=longitude, region=self.region
+        )
         entry, saved = recall_for_site(site, SimpleNamespace(pk=user))
         return entry and (entry["data"].get("label"), entry["status"], saved)
 
@@ -295,7 +299,7 @@ class BrowserFallbackTest(SimpleTestCase):
         self.assertIsNone(self.recall(address))
 
     def test_buildings_at_the_same_address_are_searched_once(self):
-        self.config.update(bulk_providers=["geoadmin"])
+        self.config.update(providers=[GEOADMIN])
         attrs = {"lat": 46.9467735, "lon": 7.4441919, "label": "Bundesplatz 3 <b>3011 Bern</b>"}
         self.answer({"results": [{"attrs": attrs}]})
         self.post(address="House A\nBundesplatz 3\n3003 Bern", bulk=True)
@@ -305,17 +309,40 @@ class BrowserFallbackTest(SimpleTestCase):
         self.assertEqual(self.request.call_count, 1)
         self.assertNotIn("cached", self.post(address="House A\nBundesplatz 4\n3003 Bern", bulk=True)[1])
 
-    def test_bulk_fallback(self):
-        self.config.update(bulk_providers=["geoadmin"])
-        self.assertEqual(self.post(address=self.address, bulk=True, fallback=True)[0], 400)
-        self.config.update(bulk_fallback_providers=["nominatim"])
-        self.answer({"results": []})
-        self.assertEqual(self.post(address=self.address, bulk=True)[1]["providers"], ["geoadmin"])
+    def test_form_and_bulk_share_results(self):
         self.answer([{"lat": "52.5", "lon": "13.4", "display_name": "Berlin"}])
-        status, data = self.post(address=self.address, bulk=True, fallback=True)
-        self.assertEqual((status, data["label"]), (200, "Berlin"))
-        self.assertEqual(self.request.call_count, 2)
-        # Remembered separately, and the newer one is shown on the site
-        self.assertIn("cached", self.post(address=self.address, bulk=True, fallback=True)[1])
-        self.assertEqual(self.post(address=self.address, bulk=True)[0], 404)
-        self.assertEqual(self.recall(self.address), ("Berlin", 200, False))
+        self.config["providers"] = [NOMINATIM]
+        self.post(address=self.address)
+        self.assertIn("cached", self.post(address=self.address, bulk=True)[1])
+        self.assertEqual(self.request.call_count, 1)
+
+    def set_region(self, *slugs):
+        """From the top region to the one of the site."""
+        items = [SimpleNamespace(slug=slug, level=level) for level, slug in enumerate(slugs)]
+        self.region = SimpleNamespace(get_ancestors=lambda include_self: items)
+
+    def asked(self, **data):
+        self.request.reset_mock()
+        self.answer({"results": []})
+        status, result = self.post(address=self.address, refresh=True, **data)
+        self.assertEqual(status, 404)
+        self.assertEqual(self.request.call_count, len(result["providers"]))
+        return result["providers"]
+
+    def test_region_providers(self):
+        self.config.update(
+            providers=[GEOADMIN, NOMINATIM],
+            region_providers={"ch": ["geoadmin", "nominatim"], "abroad": ["nominatim"], "vaduz": ["nominatim", "geoadmin"]},
+        )
+        both = ["geoadmin", "nominatim"]
+        for slugs, expected in (
+            ((), both),
+            (("other",), both),
+            (("ch", "bern"), both),
+            (("abroad", "germany"), ["nominatim"]),
+            (("abroad", "vaduz"), ["nominatim", "geoadmin"]),
+        ):
+            with self.subTest(slugs):
+                self.set_region(*slugs)
+                self.assertEqual(self.asked(), expected)
+                self.assertEqual(self.asked(bulk=True), expected)

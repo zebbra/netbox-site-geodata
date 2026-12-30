@@ -16,8 +16,6 @@ from netbox.object_actions import ObjectAction
 from netbox.plugins import get_plugin_config
 from utilities.views import ConditionalLoginRequiredMixin, register_model_view
 
-from .results import bulk_names
-
 logger = logging.getLogger(__name__)
 
 
@@ -68,8 +66,6 @@ class BulkGeocodeView(ConditionalLoginRequiredMixin, View):
             "netbox_site_geodata/bulk_geocode.html",
             {
                 "rows": [{"site": site, "stamp": _stamp(site)} for site in sites],
-                "providers": ", ".join(bulk_names()),
-                "fallback_providers": ", ".join(bulk_names(fallback=True)),
                 "interval": interval,
                 "minutes": max(1, round(lookups * interval / 60)),
                 "return_url": return_url,

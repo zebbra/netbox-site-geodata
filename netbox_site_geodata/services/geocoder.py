@@ -305,7 +305,8 @@ def _get_providers(names: list[str] | None = None) -> list[dict]:
     if not isinstance(providers, list) or not providers:
         raise GeocodingError("No geocoding providers configured.")
     if names is not None:
-        providers = [provider for provider in providers if provider.get("name", "unknown") in names]
+        by_name = {provider.get("name", "unknown"): provider for provider in providers}
+        providers = [by_name[name] for name in names if name in by_name]
         if not providers:
             raise GeocodingError(f"None of these providers is configured: {', '.join(names)}")
     return providers

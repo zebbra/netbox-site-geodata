@@ -5,7 +5,7 @@ class NetboxSiteGeodataPluginConfig(PluginConfig):
     name = "netbox_site_geodata"
     verbose_name = "NetBox Site Geodata"
     description = "Fetch and populate site coordinates from the physical address"
-    version = "0.5.0"
+    version = "0.6.0"
     base_url = "site-geodata"
     min_version = "3.5.0"
     author = "Simon Obi, Stefan Grosser"
@@ -53,10 +53,10 @@ class NetboxSiteGeodataPluginConfig(PluginConfig):
         "user_agent": "netbox-site-geodata",
         "contact_email": "",
         "referer": "",
+        # Region slug: providers in the order to ask, also for its child regions (the closest one counts).
+        # Other sites: all providers. E.g. {"switzerland": ["geoadmin", "nominatim"], "abroad": ["nominatim"]}
+        "region_providers": {},
         # Bulk lookup from the site list
-        "bulk_providers": ["geoadmin"],
-        # Extra button on the bulk page for the sites not found, e.g. ["nominatim"]; mind its usage policy
-        "bulk_fallback_providers": [],
         "bulk_interval": 1.5,  # seconds between requests, for all users together
         "bulk_max_sites": 500,
         # Remember results, also "not found": not searched again in bulk, shown on the site; 0 = off

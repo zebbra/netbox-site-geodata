@@ -1,6 +1,6 @@
 import json
 
-from dcim.models import Site
+from dcim.models import Region, Site
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.core.cache import cache
 from django.http import JsonResponse
@@ -8,7 +8,8 @@ from django.shortcuts import get_object_or_404
 from django.views import View
 from netbox.plugins import get_plugin_config
 
-from .results import bulk_names, describe, recall, recall_for_site, remember
+from .regions import provider_names
+from .results import describe, recall, recall_for_site, remember
 from .services import (
     GeocodingError,
     NoGeocodingResultError,
@@ -27,8 +28,8 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
     POST {address}: coordinates, or {browser_lookups, backend_next} if the browser has to ask.
     POST {address, provider, payload}: coordinates from a provider response fetched by the browser.
     POST {address, source: "backend"}: ask from the server, after the browser found nothing.
-    With bulk: true only bulk_providers are asked (fallback: true: bulk_fallback_providers), and 429 is returned if
-    it is too early for the next request.
+    "site" (bulk) or "region" (form) decide on the providers, see region_providers.
+    With bulk: true 429 is returned if it is too early for the next request.
     Remembered results are only used for bulk; refresh: true searches again.
     With a payload, "original" is the address of the site and "last" tells that no other provider is left.
     """
@@ -55,13 +56,10 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
         if not address:
             return JsonResponse({"error": "Address is empty"}, status=400)
 
-        names = None
+        names = provider_names(self._get_region(request, data))
         original = str(data.get("original") or address)
         from_browser = "payload" in data
         if data.get("bulk"):
-            names = bulk_names(fallback=bool(data.get("fallback")))
-            if not names:
-                return JsonResponse({"error": "No provider for this search"}, status=400)
             if not from_browser and not data.get("refresh") and data.get("source") != "backend":
                 if entry := recall(address, names, request.user):
                     return JsonResponse(entry["data"], status=entry["status"])
@@ -117,6 +115,15 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
             if lookups := get_browser_lookups(address, exc.position, names):
                 return {"browser_lookups": lookups, "backend_next": False}
             return geocode_address(address, names=names)
+
+    @staticmethod
+    def _get_region(request, data):
+        # The form may have a region that is not saved yet
+        site, region = str(data.get("site") or ""), str(data.get("region") or "")
+        if site.isdecimal():
+            site = Site.objects.restrict(request.user, "view").select_related("region").filter(pk=site).first()
+            return site and site.region
+        return Region.objects.filter(pk=region).first() if region.isdecimal() else None
 
     @staticmethod
     def _get_data(request) -> dict:
