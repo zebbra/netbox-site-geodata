@@ -17,6 +17,26 @@
     });
   }
 
+  // The map of NetBox (MAPS_URL): with {lat} and {lon}, or a prefix for "lat,lon". Empty: no map
+  function mapUrl(latitude, longitude) {
+    var url = window.NETBOX_SITE_GEODATA_MAPS_URL;
+    if (!url) {
+      return "";
+    }
+    if (url.includes("{lat}") || url.includes("{lon}")) {
+      return url.replaceAll("{lat}", latitude).replaceAll("{lon}", longitude);
+    }
+    return url + latitude + "," + longitude;
+  }
+
+  function newMapLink(text) {
+    var link = document.createElement("a");
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = text;
+    return link;
+  }
+
   // --- Lookup, for the form and the bulk page ---
 
   function postJson(data) {
@@ -220,6 +240,20 @@
     var status = document.createElement("span");
     status.className = "ms-2 small text-muted";
 
+    // Always for the coordinates in the fields, also if entered by hand
+    var link = newMapLink("Map");
+    link.id = "site-geocode-map";
+    link.className = "ms-2 small";
+    function updateLink() {
+      var latitude = latitudeInput.value.trim();
+      var longitude = longitudeInput.value.trim();
+      link.href = mapUrl(encodeURIComponent(latitude), encodeURIComponent(longitude));
+      link.hidden = !latitude || !longitude || !window.NETBOX_SITE_GEODATA_MAPS_URL;
+    }
+    latitudeInput.addEventListener("input", updateLink);
+    longitudeInput.addEventListener("input", updateLink);
+    updateLink();
+
     button.addEventListener("click", function () {
       var address = (addressInput.value || "").trim();
       if (!address) {
@@ -237,6 +271,7 @@
         .then(function (result) {
           latitudeInput.value = result.latitude || "";
           longitudeInput.value = result.longitude || "";
+          updateLink();
           updateStatus(
             status,
             (result.label ? "Found: " + result.label + "." : "Coordinates updated.") +
@@ -264,6 +299,7 @@
 
     wrapper.appendChild(button);
     wrapper.appendChild(status);
+    wrapper.appendChild(link);
     longitudeInput.parentElement.appendChild(wrapper);
   }
 
@@ -341,6 +377,29 @@
       apply.disabled = !form.querySelector("input[name='apply']:checked");
     }
 
+    function showCoordinates(cell, latitude, longitude) {
+      var text = latitude + ", " + longitude;
+      var url = mapUrl(latitude, longitude);
+      cell.textContent = url ? "" : text;
+      if (url) {
+        var link = newMapLink(text);
+        link.href = url;
+        cell.appendChild(link);
+      }
+    }
+
+    // Great-circle distance
+    function distance(latitude1, longitude1, latitude2, longitude2) {
+      var rad = Math.PI / 180;
+      var a =
+        Math.pow(Math.sin(((latitude2 - latitude1) * rad) / 2), 2) +
+        Math.cos(latitude1 * rad) *
+          Math.cos(latitude2 * rad) *
+          Math.pow(Math.sin(((longitude2 - longitude1) * rad) / 2), 2);
+      var meters = 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
+      return meters < 999.5 ? Math.round(meters) + " m" : (meters / 1000).toFixed(1) + " km";
+    }
+
     // Where the result is from, and when if it was remembered
     function showSource(row, result) {
       var lines = result.attribution ? [result.attribution] : [];
@@ -373,7 +432,15 @@
         row.querySelector(".geodata-new").textContent = "unchanged";
         return;
       }
-      row.querySelector(".geodata-new").textContent = result.latitude + ", " + result.longitude;
+      var cell = row.querySelector(".geodata-new");
+      showCoordinates(cell, result.latitude, result.longitude);
+      if (known) {
+        var moved = document.createElement("div");
+        moved.className = "text-muted small";
+        moved.textContent =
+          distance(data.latitude, data.longitude, result.latitude, result.longitude) + " from current";
+        cell.appendChild(moved);
+      }
       box.value = [data.pk, result.latitude, result.longitude, data.stamp].join("|");
       box.disabled = false;
       box.checked = !known;
@@ -477,6 +544,11 @@
     });
     again.addEventListener("click", function () {
       start(true);
+    });
+    rows.forEach(function (row) {
+      if (row.dataset.latitude !== "" && row.dataset.longitude !== "") {
+        showCoordinates(row.querySelector(".geodata-current"), row.dataset.latitude, row.dataset.longitude);
+      }
     });
     start(false);
   }

@@ -15,14 +15,14 @@ A site in Switzerland (geoadmin) and one abroad (Nominatim):
 
 ![Site abroad](docs/site-form-abroad.png)
 
-The site page and the edit form show the last result, as long as it is in the NetBox cache.
+The site page and the edit form show the last result, as long as it is in the NetBox cache. Coordinates in the form and the preview link to the map of NetBox (`MAPS_URL`); the preview shows how far the new ones are from the current ones.
 
 Nothing is saved until the form or the preview is saved. Uses the standard site fields only: no custom fields, no database migrations.
 
 ## Install
 
 ```sh
-pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.6.3
+pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.7.0
 python manage.py collectstatic --no-input
 ```
 

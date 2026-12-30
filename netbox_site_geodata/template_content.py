@@ -5,6 +5,7 @@ from django.templatetags.static import static
 from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.translation import gettext
+from netbox.config import get_config
 from netbox.plugins.templates import PluginTemplateExtension
 
 from .results import describe, recall_for_site
@@ -16,9 +17,13 @@ class SiteGeodataHeadExtension(PluginTemplateExtension):
         # Version in the URL: browsers must not use a cached script with a newer backend
         version = apps.get_app_config("netbox_site_geodata").version
         script_src = f'{static("netbox_site_geodata/site_geocode.js")}?v={version}'
-        endpoint_literal = json.dumps(endpoint)
+        # "<" must not end the script element
+        endpoint_literal, maps_literal = (
+            json.dumps(value).replace("<", "\\u003c") for value in (endpoint, get_config().MAPS_URL or "")
+        )
         return (
-            f"<script>window.NETBOX_SITE_GEODATA_ENDPOINT = {endpoint_literal};</script>"
+            f"<script>window.NETBOX_SITE_GEODATA_ENDPOINT = {endpoint_literal};"
+            f"window.NETBOX_SITE_GEODATA_MAPS_URL = {maps_literal};</script>"
             f"<script src=\"{script_src}\" defer></script>"
         )
 

@@ -33,7 +33,7 @@
             <td><input type="checkbox" class="form-check-input" name="apply" value="" disabled aria-label="Apply {{ site }}"></td>
             <td>{{ site|linkify }}</td>
             <td>{{ site.physical_address|linebreaksbr|placeholder }}</td>
-            <td>{% if site.latitude is not None and site.longitude is not None %}{{ site.latitude|stringformat:'s' }}, {{ site.longitude|stringformat:'s' }}{% else %}{{ ''|placeholder }}{% endif %}</td>
+            <td class="geodata-current">{% if site.latitude is not None and site.longitude is not None %}{{ site.latitude|stringformat:'s' }}, {{ site.longitude|stringformat:'s' }}{% else %}{{ ''|placeholder }}{% endif %}</td>
             <td class="geodata-new"></td>
             <td class="geodata-label" style="white-space: pre-line"></td>
             <td class="geodata-source" style="white-space: pre-line"></td>
