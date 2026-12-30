@@ -30,7 +30,7 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
     POST {address, source: "backend"}: ask from the server, after the browser found nothing.
     "site" (bulk) or "region" (form) decide on the providers, see region_providers.
     With bulk: true 429 is returned if it is too early for the next request.
-    Remembered results are only used for bulk; refresh: true searches again.
+    Remembered results are only used for bulk, the form always searches.
     With a payload, "original" is the address of the site and "last" tells that no other provider is left.
     """
 
@@ -60,7 +60,7 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
         original = str(data.get("original") or address)
         from_browser = "payload" in data
         if data.get("bulk"):
-            if not from_browser and not data.get("refresh") and data.get("source") != "backend":
+            if not from_browser and data.get("source") != "backend":
                 if entry := recall(address, names, request.user):
                     return JsonResponse(entry["data"], status=entry["status"])
             # Every address variant can be a request

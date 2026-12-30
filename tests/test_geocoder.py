@@ -247,10 +247,9 @@ class BrowserFallbackTest(SimpleTestCase):
                 self.assertEqual((status, "cached" in data), (expected, True))
                 self.slots["free"] = True
                 self.assertEqual(self.request.call_count, 1)
-                # Not for the form, not on request
-                self.assertNotIn("cached", self.post(address=address, bulk=True, refresh=True)[1])
-                self.assertEqual(self.request.call_count, 2)
+                # The form always searches
                 self.assertNotIn("cached", self.post(address=address)[1])
+                self.assertEqual(self.request.call_count, 2)
 
     def test_bulk_does_not_remember_errors(self):
         self.config.update(providers=[GEOADMIN], fetch_order=["backend"])
@@ -324,7 +323,7 @@ class BrowserFallbackTest(SimpleTestCase):
     def asked(self, **data):
         self.request.reset_mock()
         self.answer({"results": []})
-        status, result = self.post(address=self.address, refresh=True, **data)
+        status, result = self.post(address=self.address, **data)
         self.assertEqual(status, 404)
         self.assertEqual(self.request.call_count, len(result["providers"]))
         return result["providers"]
@@ -332,6 +331,7 @@ class BrowserFallbackTest(SimpleTestCase):
     def test_region_providers(self):
         self.config.update(
             providers=[GEOADMIN, NOMINATIM],
+            cache_days=0,
             region_providers={"ch": ["geoadmin", "nominatim"], "abroad": ["nominatim"], "vaduz": ["nominatim", "geoadmin"]},
         )
         both = ["geoadmin", "nominatim"]

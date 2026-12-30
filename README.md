@@ -124,7 +124,7 @@ To switch a provider off, leave it out of `providers`.
 Select sites in the site list and click **Get coordinates**. The page looks the sites up one by one and shows what would change; only ticked rows are saved. Rows with existing coordinates are not ticked by default. Sites without coordinates: `/dcim/sites/?latitude__empty=true`.
 
 - Keep the page open until the search has finished. **Stop search** keeps the results so far.
-- Results are remembered in the NetBox cache, also "not found", so the same address is searched only once, also for several sites or buildings. A changed address is searched; **Search again** ignores the remembered results.
+- Results are remembered in the NetBox cache, also "not found", so the same address is searched only once, also for several sites or buildings. A changed address is searched. To search a remembered address again, use the button on the edit form; the bulk lookup then uses the new result.
 - A site that was changed since the preview is skipped.
 - The same providers are asked as in the form, one site after the other: 90 seconds for 60 sites, within the limit of geoadmin.
 - Sites that geoadmin does not find go to Nominatim. Its [usage policy](https://operations.osmfoundation.org/policies/nominatim/) allows only small one-time bulk searches: keep the selection small, or leave `nominatim` out of `providers` or `region_providers`.

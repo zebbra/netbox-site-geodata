@@ -151,12 +151,11 @@
     return next(0);
   }
 
-  // onStatus gets a progress message; options: bulk, refresh; site or region
+  // onStatus gets a progress message; options: bulk; site or region
   function lookupAddress(address, options, onStatus) {
     var data = {
       address: address,
       bulk: options.bulk,
-      refresh: options.refresh,
       site: options.site,
       region: options.region,
     };
@@ -367,11 +366,9 @@
     var stop = document.getElementById("geodata-bulk-stop");
     var apply = document.getElementById("geodata-bulk-apply");
     var interval = parseFloat(form.dataset.interval) * 1000 || 1500;
-    var again = document.getElementById("geodata-bulk-again");
-    var refresh;
-    var counts;
-    var failures;
-    var stopped;
+    var counts = { found: 0, missing: 0, cached: 0 };
+    var failures = 0;
+    var stopped = false;
 
     function updateApply() {
       apply.disabled = !form.querySelector("input[name='apply']:checked");
@@ -449,7 +446,6 @@
 
     function finish(message) {
       stop.disabled = true;
-      again.hidden = !counts.cached;
       status.textContent =
         message +
         " Found: " +
@@ -483,7 +479,7 @@
       var start = Date.now();
       var cached = false;
       retryWhenBusy(function () {
-        return lookupAddress(address, { bulk: true, refresh: refresh, site: row.dataset.pk }, function () {});
+        return lookupAddress(address, { bulk: true, site: row.dataset.pk }, function () {});
       })
         .then(function (result) {
           failures = 0;
@@ -516,41 +512,18 @@
         });
     }
 
-    function start(ignoreRemembered) {
-      refresh = ignoreRemembered;
-      counts = { found: 0, missing: 0, cached: 0 };
-      failures = 0;
-      stopped = false;
-      stop.disabled = false;
-      again.hidden = true;
-      rows.forEach(function (row) {
-        var box = row.querySelector("input[name='apply']");
-        box.checked = false;
-        box.disabled = true;
-        box.value = "";
-        row.querySelector(".geodata-new").textContent = "";
-        row.querySelector(".geodata-label").textContent = "";
-        row.querySelector(".geodata-source").textContent = "";
-        row.querySelector(".geodata-label").title = "";
-      });
-      updateApply();
-      next(0);
-    }
-
     form.addEventListener("change", updateApply);
     stop.addEventListener("click", function () {
       stopped = true;
       stop.disabled = true;
-    });
-    again.addEventListener("click", function () {
-      start(true);
     });
     rows.forEach(function (row) {
       if (row.dataset.latitude !== "" && row.dataset.longitude !== "") {
         showCoordinates(row.querySelector(".geodata-current"), row.dataset.latitude, row.dataset.longitude);
       }
     });
-    start(false);
+    updateApply();
+    next(0);
   }
 
   document.addEventListener("DOMContentLoaded", function () {
