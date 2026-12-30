@@ -8,7 +8,7 @@ class NetboxSiteGeodataPluginConfig(PluginConfig):
     version = "0.3.1"
     base_url = "site-geodata"
     min_version = "3.5.0"
-    author = "Simon Obi"
+    author = "Simon Obi, Stefan Grosser"
     default_settings = {
         "providers": [
             {

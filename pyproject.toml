@@ -4,7 +4,7 @@ version = "0.3.1"
 description = "NetBox plugin to fetch site coordinates from the physical address"
 readme = "README.md"
 license = "MIT"
-authors = [{ name = "Simon Obi" }]
+authors = [{ name = "Simon Obi" }, { name = "Stefan Grosser" }]
 requires-python = ">=3.12"
 dependencies = ["jmespath>=1.0.1,<2"]
 classifiers = ["Framework :: Django", "Programming Language :: Python :: 3"]
