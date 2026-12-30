@@ -5,7 +5,7 @@ class NetboxSiteGeodataPluginConfig(PluginConfig):
     name = "netbox_site_geodata"
     verbose_name = "NetBox Site Geodata"
     description = "Fetch and populate site coordinates from the physical address"
-    version = "0.3.1"
+    version = "0.4.0"
     base_url = "site-geodata"
     min_version = "3.5.0"
     author = "Simon Obi, Stefan Grosser"
@@ -57,6 +57,8 @@ class NetboxSiteGeodataPluginConfig(PluginConfig):
         "bulk_providers": ["geoadmin"],
         "bulk_interval": 1.5,  # seconds between requests, for all users together
         "bulk_max_sites": 500,
+        # Remember results, also "not found": not searched again in bulk, shown on the site; 0 = off
+        "cache_days": 30,
     }
 
     def ready(self):

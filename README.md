@@ -15,12 +15,14 @@ A site in Switzerland (geoadmin) and one abroad (Nominatim):
 
 ![Site abroad](docs/site-form-abroad.png)
 
+The site page shows the last result below the GPS coordinates, as long as it is in the NetBox cache.
+
 Nothing is saved until the form or the preview is saved. Uses the standard site fields only: no custom fields, no database migrations.
 
 ## Install
 
 ```sh
-pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.3.1
+pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.4.0
 python manage.py collectstatic --no-input
 ```
 
@@ -42,6 +44,7 @@ PLUGINS_CONFIG = {
         "bulk_providers": ["geoadmin"],
         "bulk_interval": 1.5,    # seconds between requests, for all users together
         "bulk_max_sites": 500,
+        "cache_days": 30,        # remember results, also "not found"; 0 = off
         # "providers": [...]     # default: geoadmin, then nominatim
     }
 }
@@ -109,6 +112,7 @@ To switch a provider off, leave it out of `providers`.
 Select sites in the site list and click **Get coordinates**. The page looks the sites up one by one and shows what would change; only ticked rows are saved. Rows with existing coordinates are not ticked by default. Sites without coordinates: `/dcim/sites/?latitude__empty=true`.
 
 - Keep the page open until the search has finished. **Stop search** keeps the results so far.
+- Results are remembered in the NetBox cache, also "not found", so the same addresses are not searched again. A changed address is searched; **Search again** ignores the remembered results.
 - A site that was changed since the preview is skipped.
 - Only `bulk_providers` are asked, by default geoadmin: 90 seconds for 60 sites, within its limit of 40 requests per minute. Do not add the public Nominatim server, its policy discourages bulk geocoding.
 

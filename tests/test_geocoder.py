@@ -5,6 +5,7 @@ from unittest import mock
 import requests
 from django.test import RequestFactory, SimpleTestCase
 
+from netbox_site_geodata.results import recall_for_site
 from netbox_site_geodata.services import NoGeocodingResultError, address_variants, geocode_address, geocoder
 from netbox_site_geodata.services.matching import matches_swiss_label
 from netbox_site_geodata.views import GeocodeSiteAddressView
@@ -120,6 +121,7 @@ class BrowserFallbackTest(SimpleTestCase):
             "connect_timeout": 1,
         }
         store = {}
+        self.user = 1
         self.slots = {"free": True}
         cache = SimpleNamespace(
             get=store.get,
@@ -130,6 +132,8 @@ class BrowserFallbackTest(SimpleTestCase):
         for patcher in (
             mock.patch.object(geocoder, "cache", cache),
             mock.patch("netbox_site_geodata.views.cache", cache),
+            mock.patch("netbox_site_geodata.results.cache", cache),
+            mock.patch("netbox_site_geodata.results.get_plugin_config", self.get_config),
             mock.patch.object(geocoder, "get_plugin_config", self.get_config),
             mock.patch("netbox_site_geodata.views.get_plugin_config", self.get_config),
         ):
@@ -144,7 +148,7 @@ class BrowserFallbackTest(SimpleTestCase):
 
     def post(self, **data):
         request = RequestFactory().post("/", json.dumps(data), content_type="application/json")
-        request.user = SimpleNamespace(has_perm=lambda perm: True)
+        request.user = SimpleNamespace(pk=self.user, has_perm=lambda perm: True)
         response = GeocodeSiteAddressView.as_view()(request)
         return response.status_code, json.loads(response.content)
 
@@ -218,3 +222,74 @@ class BrowserFallbackTest(SimpleTestCase):
         payload = {"results": []}
         status, data = self.post(address=self.address, provider="geoadmin", payload=payload, bulk=True)
         self.assertEqual((status, data["providers"]), (404, ["geoadmin"]))
+
+    def answer(self, payload):
+        self.request.side_effect = None
+        self.request.return_value = mock.Mock(**{"json.return_value": payload})
+
+    def test_bulk_remembers_results(self):
+        self.config.update(bulk_providers=["geoadmin"], cache_days=30)
+        attrs = {"lat": 46.9467735, "lon": 7.4441919, "label": "Bundesplatz 3 <b>3011 Bern</b>"}
+        for address, payload, expected in (
+            (self.address, {"results": [{"attrs": attrs}]}, 200),
+            ("Xyzweg 9, 3003 Bern", {"results": []}, 404),
+        ):
+            with self.subTest(address):
+                self.request.reset_mock()
+                self.answer(payload)
+                status, data = self.post(address=address, bulk=True)
+                self.assertEqual((status, "cached" in data), (expected, False))
+                self.slots["free"] = False  # a remembered result needs no slot
+                self.user = 2
+                status, data = self.post(address=address, bulk=True)
+                self.assertEqual((status, "cached" in data), (expected, True))
+                self.slots["free"] = True
+                self.assertEqual(self.request.call_count, 1)
+                # Not for the form, not on request
+                self.assertNotIn("cached", self.post(address=address, bulk=True, refresh=True)[1])
+                self.assertEqual(self.request.call_count, 2)
+                self.assertNotIn("cached", self.post(address=address)[1])
+
+    def test_bulk_does_not_remember_errors(self):
+        self.config.update(bulk_providers=["geoadmin"], fetch_order=["backend"])
+        self.assertEqual(self.post(address=self.address, bulk=True)[0], 502)
+        self.assertEqual(self.post(address=self.address, bulk=True)[0], 502)
+
+    def test_bulk_browser_results_are_per_user(self):
+        self.config.update(bulk_providers=["geoadmin"], fetch_order=["browser"])
+        original = "Titanic\nXyzweg 9\n3003 Bern"
+        answer = {"original": original, "provider": "geoadmin", "payload": {"results": []}, "bulk": True}
+        self.post(address=original, **answer)
+        self.assertIn("browser_lookups", self.post(address=original, bulk=True)[1])
+        self.post(address="Xyzweg 9\n3003 Bern", last=True, **answer)
+        status, data = self.post(address=original, bulk=True)
+        self.assertEqual((status, data["providers"]), (404, ["geoadmin"]))
+        self.assertIn("cached", data)
+        self.user = 2
+        self.assertIn("browser_lookups", self.post(address=original, bulk=True)[1])
+
+    def recall(self, address, latitude=None, longitude=None, user=1):
+        site = SimpleNamespace(physical_address=address, latitude=latitude, longitude=longitude)
+        entry, saved = recall_for_site(site, SimpleNamespace(pk=user))
+        return entry and (entry["data"].get("label"), entry["status"], saved)
+
+    def test_last_result_of_a_site(self):
+        address = "Bundeshaus\r\nBundesplatz 3\r\n3003 Bern"
+        label = "Bundesplatz 3 3011 Bern"
+        self.assertIsNone(self.recall(address))
+        # Not found: only of interest while there are no coordinates
+        self.answer({"results": []})
+        self.config["providers"] = self.config["providers"][:1]
+        self.post(address=address)
+        self.assertEqual(self.recall(address), (None, 404, False))
+        self.assertIsNone(self.recall(address, 46.9, 7.4))
+        # Found with a simplified address: recognised by the coordinates
+        attrs = {"lat": 46.9467735, "lon": 7.4441919, "label": "Bundesplatz 3 <b>3011 Bern</b>"}
+        self.answer({"results": [{"attrs": attrs}]})
+        self.post(address=self.address)
+        self.assertEqual(self.recall(address, 46.946774, 7.444192), (label, 200, True))
+        # Found for the address (line ends do not matter), but other coordinates are saved
+        self.post(address=address.replace("\r", ""))
+        self.assertEqual(self.recall(address, 46.9, 7.4), (label, 200, False))
+        self.config["cache_days"] = 0
+        self.assertIsNone(self.recall(address))

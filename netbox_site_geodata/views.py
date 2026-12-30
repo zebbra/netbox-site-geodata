@@ -6,6 +6,7 @@ from django.http import JsonResponse
 from django.views import View
 from netbox.plugins import get_plugin_config
 
+from .results import recall, remember
 from .services import (
     GeocodingError,
     NoGeocodingResultError,
@@ -24,6 +25,8 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
     POST {address, provider, payload}: coordinates from a provider response fetched by the browser.
     POST {address, source: "backend"}: ask from the server, after the browser found nothing.
     With bulk: true only bulk_providers are asked, and 429 is returned if it is too early for the next request.
+    Remembered results are only used for bulk; refresh: true searches again.
+    With a payload, "original" is the address of the site and "last" tells that no other provider is left.
     """
 
     def has_permission(self):
@@ -41,15 +44,20 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
             return JsonResponse({"error": "Address is empty"}, status=400)
 
         names = None
+        original = str(data.get("original") or address)
+        from_browser = "payload" in data
         if data.get("bulk"):
             names = get_plugin_config("netbox_site_geodata", "bulk_providers", ["geoadmin"])
+            if not from_browser and not data.get("refresh") and data.get("source") != "backend":
+                if entry := recall(address, names, request.user):
+                    return JsonResponse(entry["data"], status=entry["status"])
             # Every address variant can be a request
             interval = get_plugin_config("netbox_site_geodata", "bulk_interval", 1.5) * len(address_variants(address))
-            if "payload" not in data and not cache.add("netbox_site_geodata:bulk", True, interval):
+            if not from_browser and not cache.add("netbox_site_geodata:bulk", True, interval):
                 return JsonResponse({"error": "Too early for the next request"}, status=429)
 
         try:
-            if "payload" in data:
+            if from_browser:
                 result = read_browser_response(address, data.get("provider"), data["payload"])
             elif data.get("source") == "backend":
                 # The browser was first and found nothing
@@ -61,18 +69,21 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
                 if isinstance(result, dict):
                     return JsonResponse(result)
         except NoGeocodingResultError as exc:
-            return JsonResponse({"error": str(exc), "providers": exc.providers}, status=404)
+            body = {"error": str(exc), "providers": exc.providers}
+            if not from_browser or data.get("last"):
+                remember(original, names, request.user, 404, body, from_browser)
+            return JsonResponse(body, status=404)
         except GeocodingError as exc:
             return JsonResponse({"error": str(exc)}, status=502)
 
-        return JsonResponse(
-            {
-                "latitude": str(result.latitude),
-                "longitude": str(result.longitude),
-                "label": result.label,
-                "attribution": result.attribution,
-            }
-        )
+        body = {
+            "latitude": str(result.latitude),
+            "longitude": str(result.longitude),
+            "label": result.label,
+            "attribution": result.attribution,
+        }
+        remember(original, names, request.user, 200, body, from_browser)
+        return JsonResponse(body)
 
     @staticmethod
     def _start(address, names):

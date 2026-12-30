@@ -36,6 +36,7 @@
           // Every provider answered, but none knows the address
           error.noResult = response.status === 404;
           error.providers = (payload && payload.providers) || [];
+          error.cached = payload && payload.cached;
           throw error;
         }
         return payload;
@@ -85,7 +86,7 @@
 
   // Ask the providers one by one from the browser.
   // The server evaluates each response, so the same checks apply.
-  function lookupInBrowser(lookups, bulk) {
+  function lookupInBrowser(address, lookups, bulk, backendNext) {
     var errors = [];
 
     function next(index) {
@@ -100,7 +101,20 @@
           return fetchProvider(lookup.url);
         })
         .then(function (payload) {
-          return postJson({ address: lookup.address, provider: lookup.provider, payload: payload, bulk: bulk });
+          return postJson({
+            address: lookup.address,
+            original: address,
+            provider: lookup.provider,
+            payload: payload,
+            bulk: bulk,
+            // "Not found" counts only if every provider answered
+            last:
+              !backendNext &&
+              index === lookups.length - 1 &&
+              errors.every(function (error) {
+                return error.noResult;
+              }),
+          });
         })
         .catch(function (error) {
           errors.push({
@@ -116,13 +130,13 @@
   }
 
   // onStatus gets a progress message
-  function lookupAddress(address, bulk, onStatus) {
-    return postJson({ address: address, bulk: bulk }).then(function (result) {
+  function lookupAddress(address, bulk, onStatus, refresh) {
+    return postJson({ address: address, bulk: bulk, refresh: refresh }).then(function (result) {
       if (!result.browser_lookups) {
         return result;
       }
       onStatus("Asking from the browser...");
-      var lookup = lookupInBrowser(result.browser_lookups, bulk);
+      var lookup = lookupInBrowser(address, result.browser_lookups, bulk, result.backend_next);
       if (!result.backend_next) {
         return lookup;
       }
@@ -260,6 +274,23 @@
     buildButtonUI(latitudeInput, longitudeInput, addressInput);
   }
 
+  // --- Site page: last result below the GPS coordinates ---
+
+  function placeLastResult() {
+    var note = document.getElementById("geodata-last-result");
+    if (!note) {
+      return;
+    }
+    var headers = document.querySelectorAll(".attr-table th");
+    for (var i = 0; i < headers.length; i++) {
+      if (headers[i].textContent.trim() === note.dataset.label) {
+        headers[i].parentElement.querySelector("td").appendChild(note);
+        note.hidden = false;
+        return;
+      }
+    }
+  }
+
   // --- Bulk page ---
 
   function runBulk(form) {
@@ -268,19 +299,29 @@
     var stop = document.getElementById("geodata-bulk-stop");
     var apply = document.getElementById("geodata-bulk-apply");
     var interval = parseFloat(form.dataset.interval) * 1000 || 1500;
-    var counts = { found: 0, missing: 0 };
-    var failures = 0;
-    var stopped = false;
+    var again = document.getElementById("geodata-bulk-again");
+    var refresh = false;
+    var counts;
+    var failures;
+    var stopped;
 
     function updateApply() {
       apply.disabled = !form.querySelector("input[name='apply']:checked");
+    }
+
+    function cachedNote(result) {
+      if (!result.cached) {
+        return "";
+      }
+      // Local time as YYYY-MM-DD HH:MM; "sv" is the locale with this format
+      return ", " + new Date(result.cached).toLocaleString("sv", { dateStyle: "short", timeStyle: "short" });
     }
 
     function showResult(row, result) {
       var data = row.dataset;
       var box = row.querySelector("input[name='apply']");
       row.querySelector(".geodata-label").textContent =
-        result.label + (result.attribution ? " (" + result.attribution + ")" : "");
+        result.label + (result.attribution ? " (" + result.attribution + ")" : "") + cachedNote(result);
       var known = data.latitude !== "" && data.longitude !== "";
       if (known && Number(data.latitude) === Number(result.latitude) && Number(data.longitude) === Number(result.longitude)) {
         row.querySelector(".geodata-new").textContent = "unchanged";
@@ -295,7 +336,15 @@
 
     function finish(message) {
       stop.disabled = true;
-      status.textContent = message + " Found: " + counts.found + ", not found: " + counts.missing + ".";
+      again.hidden = !counts.cached;
+      status.textContent =
+        message +
+        " Found: " +
+        counts.found +
+        ", not found: " +
+        counts.missing +
+        "." +
+        (counts.cached ? " " + counts.cached + " from an earlier search." : "");
     }
 
     function next(index) {
@@ -319,20 +368,23 @@
       }
       label.textContent = "...";
       var start = Date.now();
+      var cached = false;
       retryWhenBusy(function () {
-        return lookupAddress(address, true, function () {});
+        return lookupAddress(address, true, function () {}, refresh);
       })
         .then(function (result) {
           failures = 0;
           counts.found += 1;
+          cached = Boolean(result.cached);
           showResult(row, result);
         })
         .catch(function (error) {
           counts.missing += 1;
+          cached = Boolean(error.cached);
           label.title = error.message;
           if (error.noResult) {
             failures = 0;
-            label.textContent = "not found" + searchedAt(error);
+            label.textContent = "not found" + searchedAt(error) + cachedNote(error);
             return;
           }
           label.textContent = error.message;
@@ -343,10 +395,30 @@
             finish("Stopped after 3 errors in a row.");
             return;
           }
-          return wait(Math.max(0, interval - (Date.now() - start))).then(function () {
+          counts.cached += cached ? 1 : 0;
+          return wait(cached ? 0 : Math.max(0, interval - (Date.now() - start))).then(function () {
             next(index + 1);
           });
         });
+    }
+
+    function start() {
+      counts = { found: 0, missing: 0, cached: 0 };
+      failures = 0;
+      stopped = false;
+      stop.disabled = false;
+      again.hidden = true;
+      rows.forEach(function (row) {
+        var box = row.querySelector("input[name='apply']");
+        box.checked = false;
+        box.disabled = true;
+        box.value = "";
+        row.querySelector(".geodata-new").textContent = "";
+        row.querySelector(".geodata-label").textContent = "";
+        row.querySelector(".geodata-label").title = "";
+      });
+      updateApply();
+      next(0);
     }
 
     form.addEventListener("change", updateApply);
@@ -354,7 +426,11 @@
       stopped = true;
       stop.disabled = true;
     });
-    next(0);
+    again.addEventListener("click", function () {
+      refresh = true;
+      start();
+    });
+    start();
   }
 
   document.addEventListener("DOMContentLoaded", function () {
@@ -362,6 +438,7 @@
       return;
     }
     injectGeocodeButton();
+    placeLastResult();
     var form = document.getElementById("geodata-bulk");
     if (form) {
       runBulk(form);
