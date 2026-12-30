@@ -5,7 +5,7 @@ class NetboxSiteGeodataPluginConfig(PluginConfig):
     name = "netbox_site_geodata"
     verbose_name = "NetBox Site Geodata"
     description = "Fetch and populate site coordinates from the physical address"
-    version = "0.6.1"
+    version = "0.6.2"
     base_url = "site-geodata"
     min_version = "3.5.0"
     author = "Simon Obi, Stefan Grosser"

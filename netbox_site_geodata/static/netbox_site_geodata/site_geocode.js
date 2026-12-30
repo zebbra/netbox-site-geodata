@@ -341,12 +341,18 @@
       apply.disabled = !form.querySelector("input[name='apply']:checked");
     }
 
-    function cachedNote(result) {
-      if (!result.cached) {
-        return "";
+    // Where the result is from, and when if it was remembered
+    function showSource(row, result) {
+      var lines = result.attribution ? [result.attribution] : [];
+      if (result.cached) {
+        lines.push("cached " + localTime(result.cached));
       }
+      row.querySelector(".geodata-source").textContent = lines.join("\n");
+    }
+
+    function localTime(timestamp) {
       // Local time as YYYY-MM-DD HH:MM; "sv" is the locale with this format
-      return "\n" + new Date(result.cached).toLocaleString("sv", { dateStyle: "short", timeStyle: "short" });
+      return new Date(timestamp).toLocaleString("sv", { dateStyle: "short", timeStyle: "short" });
     }
 
     // Nominatim: one line per part, but the house number stays with the street. geoadmin: city on its own line
@@ -360,8 +366,8 @@
     function showResult(row, result) {
       var data = row.dataset;
       var box = row.querySelector("input[name='apply']");
-      row.querySelector(".geodata-label").textContent = addressLines(result.label) + cachedNote(result);
-      row.querySelector(".geodata-source").textContent = result.attribution;
+      row.querySelector(".geodata-label").textContent = addressLines(result.label);
+      showSource(row, result);
       var known = data.latitude !== "" && data.longitude !== "";
       if (known && Number(data.latitude) === Number(result.latitude) && Number(data.longitude) === Number(result.longitude)) {
         row.querySelector(".geodata-new").textContent = "unchanged";
@@ -424,7 +430,8 @@
           label.title = error.message;
           if (error.noResult) {
             failures = 0;
-            label.textContent = "not found" + searchedAt(error) + cachedNote(error);
+            label.textContent = "not found" + searchedAt(error);
+            showSource(row, error);
             return;
           }
           label.textContent = error.message;
