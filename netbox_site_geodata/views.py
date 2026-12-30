@@ -58,6 +58,7 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
                 "latitude": str(result.latitude),
                 "longitude": str(result.longitude),
                 "label": result.label,
+                "attribution": result.attribution,
             }
         )
 

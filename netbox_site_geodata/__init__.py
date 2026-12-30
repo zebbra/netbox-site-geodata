@@ -5,7 +5,7 @@ class NetboxSiteGeodataPluginConfig(PluginConfig):
     name = "netbox_site_geodata"
     verbose_name = "NetBox Site Geodata"
     description = "Fetch and populate site coordinates from the physical address"
-    version = "0.2.0"
+    version = "0.2.1"
     base_url = "site-geodata"
     min_version = "3.5.0"
     author = "Simon Obi"
@@ -48,11 +48,13 @@ class NetboxSiteGeodataPluginConfig(PluginConfig):
         "fetch_order": ["backend", "browser"],
         # Only for this plugin, e.g. {"https": "http://proxy.example.com:8080"}; default: HTTP_PROXIES of NetBox
         "proxies": None,
+        # False accepts CA chains without Authority Key Identifier, as some TLS inspecting proxies send them
+        "tls_strict": True,
         "user_agent": "netbox-site-geodata",
         "contact_email": "",
         "referer": "",
         "script_batch_size": 100,
-        "script_sleep_seconds": 1,
+        "script_sleep_seconds": 2,
     }
 
 

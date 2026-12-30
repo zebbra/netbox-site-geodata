@@ -11,7 +11,7 @@ Nothing is saved until the form is saved. Uses the standard site fields only: no
 ## Install
 
 ```sh
-pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.2.0
+pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.2.1
 python manage.py collectstatic --no-input
 ```
 
@@ -25,12 +25,13 @@ PLUGINS_CONFIG = {
     "netbox_site_geodata": {
         "fetch_order": ["backend", "browser"],
         "proxies": None,         # {"https": "http://proxy.example.com:8080"}
+        "tls_strict": True,
         "connect_timeout": 1,    # seconds, per IP address of the provider
         "request_timeout": 8,    # seconds, waiting for the response
         "user_agent": "netbox-site-geodata",
         "referer": "",
         "script_batch_size": 100,
-        "script_sleep_seconds": 1,
+        "script_sleep_seconds": 2,
         # "providers": [...]     # default: geoadmin, then nominatim
     }
 }
@@ -60,6 +61,7 @@ Asked in order until one has a result:
 
 - `{address}` and `{api_key}` are replaced in `params`, `headers` and `json_body`.
 - `api_key_header` / `api_key_param` send the API key as header or parameter.
+- `attribution` is shown with the result; `geoadmin` and `nominatim` have a default.
 - `label_jmespath` is the matched address; `geoadmin` and `nominatim` have a default.
 - `verify_match` (default: on for `geoadmin`, off for others) accepts a result only if street, house number, postal code and city match the address, otherwise the next provider is asked. geoadmin returns the closest Swiss address, also for addresses abroad. 3003 Bern also matches the other postal codes of Bern. Expects geoadmin labels.
 - The older keys `geocoding_providers`, `geoadmin_url`, `nominatim_url` and `contact_email` only work with `providers` set to `None`.
@@ -76,11 +78,20 @@ The server always checks the responses. It skips a provider it cannot reach for 
 
 `proxies` is only for this plugin; without it, `HTTP_PROXIES` of NetBox or the usual environment variables apply.
 
+`tls_strict: False` helps with TLS inspecting proxies if the server reports `Missing Authority Key Identifier` (Python 3.13 and newer). Certificates are still verified; add the CA of the proxy with `REQUESTS_CA_BUNDLE`.
+
 ### Privacy
 
 The address is sent to the providers. If the browser asks, they also see the user's IP address and the NetBox hostname (`Origin` header). Providers with an API key, headers or a method other than GET are never asked by the browser.
 
-For the public Nominatim server, see its [usage policy](https://operations.osmfoundation.org/policies/nominatim/).
+### Usage limits
+
+**Read these before using the default providers, you are responsible for complying with them:**
+
+- Nominatim: [usage policy](https://operations.osmfoundation.org/policies/nominatim/). At most 1 request per second for all users together, no larger or regular bulk geocoding, attribution required, no confidential data. For more, use another provider or your own Nominatim server.
+- geoadmin: [terms of use](https://www.geo.admin.ch/en/general-terms-of-use-fsdi). 40 requests per minute (as of December 2026).
+
+To switch a provider off, leave it out of `providers`.
 
 ## Script
 

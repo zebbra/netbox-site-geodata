@@ -18,7 +18,7 @@ class GeocodeMissingSiteCoordinates(Script):
     )
     sleep_seconds = IntegerVar(
         min_value=0,
-        default=get_plugin_config("netbox_site_geodata", "script_sleep_seconds", 1),
+        default=get_plugin_config("netbox_site_geodata", "script_sleep_seconds", 2),
         description="Delay between requests to respect provider rate limits.",
     )
 
@@ -57,7 +57,7 @@ class GeocodeMissingSiteCoordinates(Script):
                 continue
 
             try:
-                latitude, longitude, label = geocode_address(address)
+                latitude, longitude, label, _ = geocode_address(address)
             except NoGeocodingResultError:
                 self.log_warning(f"No geocoding result for address: {address}", obj=site)
                 continue

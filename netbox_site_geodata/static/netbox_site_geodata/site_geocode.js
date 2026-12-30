@@ -146,7 +146,8 @@
           var label = result.label;
           updateStatus(
             status,
-            label ? "Gefunden: " + label + ". Bitte prüfen." : "Koordinaten aktualisiert. Bitte prüfen.",
+            (label ? "Gefunden: " + label + ". Bitte prüfen." : "Koordinaten aktualisiert. Bitte prüfen.") +
+              (result.attribution ? " (" + result.attribution + ")" : ""),
             "success"
           );
         })

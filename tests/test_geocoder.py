@@ -56,7 +56,7 @@ class FallbackTest(SimpleTestCase):
         geoadmin = {"results": [{"attrs": {"lat": 47.1, "lon": 8.3, "label": label}}]}
         responses = [mock.Mock(**{"json.return_value": p}) for p in (geoadmin, nominatim)]
         config = {"providers": [GEOADMIN, NOMINATIM], "request_timeout": 8, "user_agent": "test", "referer": ""}
-        config.update(connect_timeout=1, proxies=None)
+        config.update(connect_timeout=1, proxies=None, tls_strict=True)
         with (
             mock.patch.object(geocoder, "get_plugin_config", lambda plugin, key, default=None: config[key]),
             mock.patch.object(geocoder, "cache", mock.Mock(**{"get.return_value": None})),
@@ -75,6 +75,7 @@ class FallbackTest(SimpleTestCase):
         hit = [{"lat": "52.5162699", "lon": "13.3777034", "display_name": "Pariser Platz 1, Berlin"}]
         result, calls = self.geocode("Pariser Platz 1, 10117 Berlin", "Wagmattplatz 1 <b>6035 Perlen</b>", hit)
         self.assertEqual((str(result.latitude), result.label, calls), ("52.516270", "Pariser Platz 1, Berlin", 2))
+        self.assertEqual(result.attribution, "© OpenStreetMap contributors")
 
     def test_no_match_anywhere(self):
         result, calls = self.geocode("Pariser Platz 1, 10117 Berlin", "Wagmattplatz 1 <b>6035 Perlen</b>", [])

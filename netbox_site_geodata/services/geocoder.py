@@ -1,3 +1,4 @@
+import ssl
 import zlib
 from decimal import Decimal, InvalidOperation
 from typing import Any, NamedTuple
@@ -9,6 +10,8 @@ from django.conf import settings
 from django.core.cache import cache
 from django.utils.html import strip_tags
 from netbox.plugins import get_plugin_config
+from requests.adapters import HTTPAdapter
+from urllib3.util.ssl_ import create_urllib3_context
 from utilities.proxy import resolve_proxies
 
 from .matching import matches_swiss_label
@@ -17,6 +20,12 @@ from .matching import matches_swiss_label
 DEFAULT_LABEL_JMESPATH = {
     "geoadmin": "results[0].attrs.label",
     "nominatim": "[0].display_name",
+}
+
+# Used when a provider has no attribution in its config
+DEFAULT_ATTRIBUTION = {
+    "geoadmin": "© swisstopo",
+    "nominatim": "© OpenStreetMap contributors",
 }
 
 
@@ -38,6 +47,7 @@ class GeocodingResult(NamedTuple):
     latitude: Decimal
     longitude: Decimal
     label: str  # address the provider matched, may be empty
+    attribution: str = ""
 
 
 # Skip an unreachable provider for a while instead of running into the timeout on every click
@@ -92,7 +102,32 @@ def _extract_result(payload: Any, provider: dict, address: str) -> GeocodingResu
     label = strip_tags(raw_label).strip()
     if provider.get("verify_match", provider.get("name") == "geoadmin") and not matches_swiss_label(address, raw_label):
         raise NoGeocodingResultError(f"closest match '{label}' is a different address")
-    return GeocodingResult(latitude, longitude, label)
+    attribution = provider.get("attribution", DEFAULT_ATTRIBUTION.get(provider.get("name"), ""))
+    return GeocodingResult(latitude, longitude, label, attribution)
+
+
+class _RelaxedTLSAdapter(HTTPAdapter):
+    """Still verifies chain and host name, but without VERIFY_X509_STRICT (default since Python 3.13)."""
+
+    @staticmethod
+    def _context() -> ssl.SSLContext:
+        context = create_urllib3_context()
+        context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        return context
+
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, ssl_context=self._context(), **kwargs)
+
+    def proxy_manager_for(self, proxy, **kwargs):
+        return super().proxy_manager_for(proxy, ssl_context=self._context(), **kwargs)
+
+
+def _send(**kwargs) -> requests.Response:
+    if get_plugin_config("netbox_site_geodata", "tls_strict", True):
+        return requests.request(**kwargs)
+    with requests.Session() as session:
+        session.mount("https://", _RelaxedTLSAdapter())
+        return session.request(**kwargs)
 
 
 def _get_proxies(url: str) -> dict:
@@ -144,7 +179,7 @@ def _query_provider(address: str, provider: dict, default_timeout: int, default_
             params[str(api_key_param)] = api_key
 
     try:
-        response = requests.request(
+        response = _send(
             method=method,
             url=url,
             params=params,
