@@ -1,12 +1,14 @@
 import json
 
+from dcim.models import Site
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.core.cache import cache
 from django.http import JsonResponse
+from django.shortcuts import get_object_or_404
 from django.views import View
 from netbox.plugins import get_plugin_config
 
-from .results import recall, remember
+from .results import bulk_names, describe, recall, recall_for_site, remember
 from .services import (
     GeocodingError,
     NoGeocodingResultError,
@@ -21,10 +23,12 @@ from .services import (
 
 class GeocodeSiteAddressView(PermissionRequiredMixin, View):
     """
+    GET ?site=<pk>: text about the last result, for the edit form.
     POST {address}: coordinates, or {browser_lookups, backend_next} if the browser has to ask.
     POST {address, provider, payload}: coordinates from a provider response fetched by the browser.
     POST {address, source: "backend"}: ask from the server, after the browser found nothing.
-    With bulk: true only bulk_providers are asked, and 429 is returned if it is too early for the next request.
+    With bulk: true only bulk_providers are asked (fallback: true: bulk_fallback_providers), and 429 is returned if
+    it is too early for the next request.
     Remembered results are only used for bulk; refresh: true searches again.
     With a payload, "original" is the address of the site and "last" tells that no other provider is left.
     """
@@ -37,6 +41,14 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
     def handle_no_permission(self):
         return JsonResponse({"error": "Permission denied"}, status=403)
 
+    def get(self, request):
+        pk = request.GET.get("site", "")
+        if not pk.isdecimal():
+            return JsonResponse({"error": "site is missing"}, status=400)
+        site = get_object_or_404(Site.objects.restrict(request.user, "view"), pk=pk)
+        entry, saved = recall_for_site(site, request.user)
+        return JsonResponse({"text": describe(entry, saved) if entry else ""})
+
     def post(self, request, *args, **kwargs):
         data = self._get_data(request)
         address = str(data.get("address") or "").strip()
@@ -47,7 +59,9 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
         original = str(data.get("original") or address)
         from_browser = "payload" in data
         if data.get("bulk"):
-            names = get_plugin_config("netbox_site_geodata", "bulk_providers", ["geoadmin"])
+            names = bulk_names(fallback=bool(data.get("fallback")))
+            if not names:
+                return JsonResponse({"error": "No provider for this search"}, status=400)
             if not from_browser and not data.get("refresh") and data.get("source") != "backend":
                 if entry := recall(address, names, request.user):
                     return JsonResponse(entry["data"], status=entry["status"])

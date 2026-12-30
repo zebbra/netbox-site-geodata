@@ -86,7 +86,7 @@
 
   // Ask the providers one by one from the browser.
   // The server evaluates each response, so the same checks apply.
-  function lookupInBrowser(address, lookups, bulk, backendNext) {
+  function lookupInBrowser(address, lookups, options, backendNext) {
     var errors = [];
 
     function next(index) {
@@ -106,7 +106,8 @@
             original: address,
             provider: lookup.provider,
             payload: payload,
-            bulk: bulk,
+            bulk: options.bulk,
+            fallback: options.fallback,
             // "Not found" counts only if every provider answered
             last:
               !backendNext &&
@@ -129,21 +130,23 @@
     return next(0);
   }
 
-  // onStatus gets a progress message
-  function lookupAddress(address, bulk, onStatus, refresh) {
-    return postJson({ address: address, bulk: bulk, refresh: refresh }).then(function (result) {
+  // onStatus gets a progress message; options: bulk, fallback, refresh
+  function lookupAddress(address, options, onStatus) {
+    var data = { address: address, bulk: options.bulk, fallback: options.fallback, refresh: options.refresh };
+    return postJson(data).then(function (result) {
       if (!result.browser_lookups) {
         return result;
       }
       onStatus("Asking from the browser...");
-      var lookup = lookupInBrowser(address, result.browser_lookups, bulk, result.backend_next);
+      var lookup = lookupInBrowser(address, result.browser_lookups, options, result.backend_next);
       if (!result.backend_next) {
         return lookup;
       }
       return lookup.catch(function (browserError) {
         onStatus("Asking from the server...");
         return retryWhenBusy(function () {
-          return postJson({ address: address, source: "backend", bulk: bulk });
+          data.source = "backend";
+          return postJson(data);
         }).catch(function (error) {
           var failure = new Error(browserError.message + " Server: " + error.message);
           failure.noResult = error.noResult;
@@ -220,7 +223,7 @@
       button.disabled = true;
       updateStatus(status, "Searching...", "info");
 
-      lookupAddress(address, false, function (message) {
+      lookupAddress(address, {}, function (message) {
         updateStatus(status, message, "info");
       })
         .then(function (result) {
@@ -254,6 +257,27 @@
     wrapper.appendChild(button);
     wrapper.appendChild(status);
     longitudeInput.parentElement.appendChild(wrapper);
+  }
+
+  // Edit form: what the last search found, until the button is clicked
+  function showLastResult() {
+    var match = window.location.pathname.match(/\/dcim\/sites\/(\d+)\/edit\/$/);
+    var status = document.querySelector("#site-geocode-button + span");
+    if (!match || !status) {
+      return;
+    }
+    fetch(window.NETBOX_SITE_GEODATA_ENDPOINT + "?site=" + match[1])
+      .then(function (response) {
+        return response.ok ? response.json() : {};
+      })
+      .then(function (result) {
+        if (result.text && !status.textContent) {
+          updateStatus(status, result.text, "info");
+        }
+      })
+      .catch(function () {
+        // Only a hint, the form works without it
+      });
   }
 
   function injectGeocodeButton() {
@@ -300,7 +324,10 @@
     var apply = document.getElementById("geodata-bulk-apply");
     var interval = parseFloat(form.dataset.interval) * 1000 || 1500;
     var again = document.getElementById("geodata-bulk-again");
-    var refresh = false;
+    var fallback = document.getElementById("geodata-bulk-fallback"); // only if configured
+    var options;
+    var todo;
+    var notFound = [];
     var counts;
     var failures;
     var stopped;
@@ -337,6 +364,9 @@
     function finish(message) {
       stop.disabled = true;
       again.hidden = !counts.cached;
+      if (fallback) {
+        fallback.hidden = options.fallback || !notFound.length;
+      }
       status.textContent =
         message +
         " Found: " +
@@ -352,13 +382,13 @@
         finish("Stopped.");
         return;
       }
-      if (index >= rows.length) {
+      if (index >= todo.length) {
         finish("Done.");
         return;
       }
-      var row = rows[index];
+      var row = todo[index];
       var label = row.querySelector(".geodata-label");
-      status.textContent = "Searching " + (index + 1) + " of " + rows.length + "...";
+      status.textContent = "Searching " + (index + 1) + " of " + todo.length + "...";
       var address = row.dataset.address.trim();
       if (!address) {
         label.textContent = "no address";
@@ -370,7 +400,7 @@
       var start = Date.now();
       var cached = false;
       retryWhenBusy(function () {
-        return lookupAddress(address, true, function () {}, refresh);
+        return lookupAddress(address, options, function () {});
       })
         .then(function (result) {
           failures = 0;
@@ -384,6 +414,7 @@
           label.title = error.message;
           if (error.noResult) {
             failures = 0;
+            notFound.push(row);
             label.textContent = "not found" + searchedAt(error) + cachedNote(error);
             return;
           }
@@ -402,13 +433,26 @@
         });
     }
 
-    function start() {
-      counts = { found: 0, missing: 0, cached: 0 };
+    function start(newOptions) {
+      options = newOptions;
+      if (options.fallback) {
+        // Keep the results so far, only the rows without one are searched
+        todo = notFound;
+        counts.missing -= todo.length;
+        counts.cached = 0;
+      } else {
+        todo = rows;
+        counts = { found: 0, missing: 0, cached: 0 };
+      }
+      notFound = [];
       failures = 0;
       stopped = false;
       stop.disabled = false;
       again.hidden = true;
-      rows.forEach(function (row) {
+      if (fallback) {
+        fallback.hidden = true;
+      }
+      todo.forEach(function (row) {
         var box = row.querySelector("input[name='apply']");
         box.checked = false;
         box.disabled = true;
@@ -427,10 +471,14 @@
       stop.disabled = true;
     });
     again.addEventListener("click", function () {
-      refresh = true;
-      start();
+      start({ bulk: true, refresh: true });
     });
-    start();
+    if (fallback) {
+      fallback.addEventListener("click", function () {
+        start({ bulk: true, fallback: true });
+      });
+    }
+    start({ bulk: true });
   }
 
   document.addEventListener("DOMContentLoaded", function () {
@@ -438,6 +486,7 @@
       return;
     }
     injectGeocodeButton();
+    showLastResult();
     placeLastResult();
     var form = document.getElementById("geodata-bulk");
     if (form) {

@@ -15,14 +15,14 @@ A site in Switzerland (geoadmin) and one abroad (Nominatim):
 
 ![Site abroad](docs/site-form-abroad.png)
 
-The site page shows the last result below the GPS coordinates, as long as it is in the NetBox cache.
+The site page and the edit form show the last result, as long as it is in the NetBox cache.
 
 Nothing is saved until the form or the preview is saved. Uses the standard site fields only: no custom fields, no database migrations.
 
 ## Install
 
 ```sh
-pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.4.0
+pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.5.0
 python manage.py collectstatic --no-input
 ```
 
@@ -42,6 +42,7 @@ PLUGINS_CONFIG = {
         "user_agent": "netbox-site-geodata",
         "referer": "",
         "bulk_providers": ["geoadmin"],
+        "bulk_fallback_providers": [],  # e.g. ["nominatim"], see below
         "bulk_interval": 1.5,    # seconds between requests, for all users together
         "bulk_max_sites": 500,
         "cache_days": 30,        # remember results, also "not found"; 0 = off
@@ -112,9 +113,10 @@ To switch a provider off, leave it out of `providers`.
 Select sites in the site list and click **Get coordinates**. The page looks the sites up one by one and shows what would change; only ticked rows are saved. Rows with existing coordinates are not ticked by default. Sites without coordinates: `/dcim/sites/?latitude__empty=true`.
 
 - Keep the page open until the search has finished. **Stop search** keeps the results so far.
-- Results are remembered in the NetBox cache, also "not found", so the same addresses are not searched again. A changed address is searched; **Search again** ignores the remembered results.
+- Results are remembered in the NetBox cache, also "not found", so the same address is searched only once, also for several sites or buildings. A changed address is searched; **Search again** ignores the remembered results.
 - A site that was changed since the preview is skipped.
-- Only `bulk_providers` are asked, by default geoadmin: 90 seconds for 60 sites, within its limit of 40 requests per minute. Do not add the public Nominatim server, its policy discourages bulk geocoding.
+- Only `bulk_providers` are asked, by default geoadmin: 90 seconds for 60 sites, within its limit of 40 requests per minute.
+- With `bulk_fallback_providers` a button searches only the sites that were not found there. If you set the public Nominatim server, its [usage policy](https://operations.osmfoundation.org/policies/nominatim/) allows only small one-time bulk searches, one request after the other and with cached results; the plugin does the latter two, the amount is up to you.
 
 ## Development
 

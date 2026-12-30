@@ -293,3 +293,29 @@ class BrowserFallbackTest(SimpleTestCase):
         self.assertEqual(self.recall(address, 46.9, 7.4), (label, 200, False))
         self.config["cache_days"] = 0
         self.assertIsNone(self.recall(address))
+
+    def test_buildings_at_the_same_address_are_searched_once(self):
+        self.config.update(bulk_providers=["geoadmin"])
+        attrs = {"lat": 46.9467735, "lon": 7.4441919, "label": "Bundesplatz 3 <b>3011 Bern</b>"}
+        self.answer({"results": [{"attrs": attrs}]})
+        self.post(address="House A\nBundesplatz 3\n3003 Bern", bulk=True)
+        self.assertEqual(self.request.call_count, 1)
+        for address in ("House B\r\nBundesplatz 3\r\n3003 Bern", "bundesplatz 3, 3003  Bern"):
+            self.assertIn("cached", self.post(address=address, bulk=True)[1])
+        self.assertEqual(self.request.call_count, 1)
+        self.assertNotIn("cached", self.post(address="House A\nBundesplatz 4\n3003 Bern", bulk=True)[1])
+
+    def test_bulk_fallback(self):
+        self.config.update(bulk_providers=["geoadmin"])
+        self.assertEqual(self.post(address=self.address, bulk=True, fallback=True)[0], 400)
+        self.config.update(bulk_fallback_providers=["nominatim"])
+        self.answer({"results": []})
+        self.assertEqual(self.post(address=self.address, bulk=True)[1]["providers"], ["geoadmin"])
+        self.answer([{"lat": "52.5", "lon": "13.4", "display_name": "Berlin"}])
+        status, data = self.post(address=self.address, bulk=True, fallback=True)
+        self.assertEqual((status, data["label"]), (200, "Berlin"))
+        self.assertEqual(self.request.call_count, 2)
+        # Remembered separately, and the newer one is shown on the site
+        self.assertIn("cached", self.post(address=self.address, bulk=True, fallback=True)[1])
+        self.assertEqual(self.post(address=self.address, bulk=True)[0], 404)
+        self.assertEqual(self.recall(self.address), ("Berlin", 200, False))

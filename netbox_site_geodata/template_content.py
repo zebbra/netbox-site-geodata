@@ -3,13 +3,11 @@ import json
 from django.apps import apps
 from django.templatetags.static import static
 from django.urls import reverse
-from django.utils import timezone
-from django.utils.dateparse import parse_datetime
 from django.utils.html import format_html
 from django.utils.translation import gettext
 from netbox.plugins.templates import PluginTemplateExtension
 
-from .results import recall_for_site
+from .results import describe, recall_for_site
 
 
 class SiteGeodataHeadExtension(PluginTemplateExtension):
@@ -34,23 +32,10 @@ class SiteGeodataResultExtension(PluginTemplateExtension):
         entry, saved = recall_for_site(self.context["object"], self.context["request"].user)
         if not entry:
             return ""
-        data = entry["data"]
-        if entry["status"] != 200:
-            text = f"Last search: not found (searched at: {', '.join(data['providers'])})"
-        else:
-            text = data["label"] or "coordinates without address"
-            if data["attribution"]:
-                text += f" ({data['attribution']})"
-            if saved:
-                text = f"Found: {text}"
-            else:
-                text = f"Last search, not saved: {data['latitude']}, {data['longitude']}, {text}"
-        date = timezone.localtime(parse_datetime(data["cached"])).strftime("%Y-%m-%d %H:%M")
         return format_html(
-            '<div id="geodata-last-result" class="text-muted small" data-label="{}" hidden>{}, {}</div>',
+            '<div id="geodata-last-result" class="text-muted small" data-label="{}" hidden>{}</div>',
             gettext("GPS coordinates"),
-            text,
-            date,
+            describe(entry, saved),
         )
 
 

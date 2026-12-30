@@ -6,11 +6,15 @@ Answers fetched by a browser come from the user: only this user gets them back.
 
 import hashlib
 import json
+import re
 
 from django.apps import apps
 from django.core.cache import cache
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from netbox.plugins import get_plugin_config
+
+from .services import address_variants
 
 
 def _timeout() -> int:
@@ -25,8 +29,9 @@ def _keys(user, *parts) -> tuple[str, str]:
 
 
 def _address_parts(address: str, names: list[str] | None) -> tuple:
-    lines = [line.strip() for line in address.splitlines()]
-    return "address", names, [line for line in lines if line]
+    """Same for buildings at the same address: without the building name, case, commas and line ends do not matter."""
+    words = re.split(r"[\s,]+", address_variants(address)[-1].casefold())
+    return "address", names, [word for word in words if word]
 
 
 def _coordinate_parts(latitude, longitude) -> tuple:
@@ -51,6 +56,11 @@ def remember(address: str, names: list[str] | None, user, status: int, data: dic
         cache.set(_keys(user, *_coordinate_parts(data["latitude"], data["longitude"]))[from_browser], entry, timeout)
 
 
+def bulk_names(fallback: bool = False) -> list[str]:
+    key = "bulk_fallback_providers" if fallback else "bulk_providers"
+    return get_plugin_config("netbox_site_geodata", key, None) or []
+
+
 def recall(address: str, names: list[str] | None, user) -> dict | None:
     return _get(user, *_address_parts(address, names))
 
@@ -62,8 +72,22 @@ def recall_for_site(site, user) -> tuple[dict | None, bool]:
         return entry, True
     if not site.physical_address:
         return None, False
-    bulk_names = get_plugin_config("netbox_site_geodata", "bulk_providers", ["geoadmin"])
-    entries = [entry for names in (None, bulk_names) if (entry := recall(site.physical_address, names, user))]
+    searches = [None, bulk_names(), bulk_names(fallback=True)]
+    entries = [entry for names in searches if (entry := recall(site.physical_address, names, user))]
     # The coordinates are there, so an unsuccessful search does not matter any more
     entries = [entry for entry in entries if entry["status"] == 200 or not has_coordinates]
-    return max(entries, key=lambda entry: entry["data"]["cached"], default=None), False
+    # A hit matters more than a newer search elsewhere without one
+    return max(entries, key=lambda entry: (entry["status"] == 200, entry["data"]["cached"]), default=None), False
+
+
+def describe(entry: dict, saved: bool) -> str:
+    data = entry["data"]
+    date = timezone.localtime(parse_datetime(data["cached"])).strftime("%Y-%m-%d %H:%M")
+    if entry["status"] != 200:
+        return f"Last search: not found (searched at: {', '.join(data['providers'])}), {date}"
+    text = data["label"] or "coordinates without address"
+    if data["attribution"]:
+        text += f" ({data['attribution']})"
+    if saved:
+        return f"Found: {text}, {date}"
+    return f"Last search, not saved: {data['latitude']}, {data['longitude']}, {text}, {date}"
