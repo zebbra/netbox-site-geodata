@@ -1,0 +1,140 @@
+import json
+from types import SimpleNamespace
+from unittest import mock
+
+import requests
+from django.test import RequestFactory, SimpleTestCase
+
+from netbox_site_geodata.services import NoGeocodingResultError, geocode_address, geocoder
+from netbox_site_geodata.services.matching import matches_swiss_label
+from netbox_site_geodata.views import GeocodeSiteAddressView
+
+GEOADMIN = {
+    "name": "geoadmin",
+    "url": "https://geoadmin.example",
+    "lat_jmespath": "results[0].attrs.lat",
+    "lon_jmespath": "results[0].attrs.lon",
+}
+NOMINATIM = {
+    "name": "nominatim",
+    "url": "https://nominatim.example",
+    "lat_jmespath": "[0].lat",
+    "lon_jmespath": "[0].lon",
+}
+
+
+class MatchTest(SimpleTestCase):
+    def test_accepted(self):
+        for address, label in (
+            ("Bundesplatz 3\nCH-3011 Bern", "Bundesplatz 3 <b>3011 Bern</b>"),
+            ("Bahnhofstr. 1, 8001 Zürich", "Bahnhofstrasse 1 <b>8001 Zürich</b>"),
+            ("Bundesplatz 3, 3003 Bern", "Bundesplatz 3 <b>3011 Bern</b>"),
+            ("Bundesplatz 3\n3011 Bern\nSwitzerland", "Bundesplatz 3 <b>3011 Bern</b>"),
+            ("Zentralstrasse 2, 2502 Biel", "Rue Centrale / Zentralstrasse 2 <b>2502 Biel/Bienne</b>"),
+            ("Avenue de la Paix 2 D, 1814 La Tour-de-Peilz", "Avenue de la Paix 2d <b>1814 La Tour-de-Peilz</b>"),
+        ):
+            with self.subTest(address):
+                self.assertTrue(matches_swiss_label(address, label))
+
+    def test_rejected(self):
+        for address, label in (
+            ("Pariser Platz 1, 10117 Berlin", "Wagmattplatz 1 <b>6035 Perlen</b>"),
+            ("Bahnhofstrasse 1, Berlin", "Bahnhofstrasse 1 <b>8267 Berlingen</b>"),
+            ("Bahnhofstrasse 1, 4020 Linz", "Bahnhofstrasse 1 <b>4020 Basel</b>"),
+            ("Städtle 49, 9490 Vaduz", "Städtle 1 <b>9490 Vaduz</b>"),
+            ("Bahnhofstr. 1, 3011 Bern", "Hodlerstrasse 1 <b>3011 Bern</b>"),
+            ("Bundesplatz 3, 3011 Bern", ""),
+            ("Bundesplatz 4, 3003 Bern", "Bundesplatz 3 <b>3011 Bern</b>"),
+            ("Bundesplatz 3, 3005 Bern", "Bundesplatz 3 <b>3011 Bern</b>"),
+        ):
+            with self.subTest(address):
+                self.assertFalse(matches_swiss_label(address, label))
+
+
+class FallbackTest(SimpleTestCase):
+    def geocode(self, address, label, nominatim):
+        geoadmin = {"results": [{"attrs": {"lat": 47.1, "lon": 8.3, "label": label}}]}
+        responses = [mock.Mock(**{"json.return_value": p}) for p in (geoadmin, nominatim)]
+        config = {"providers": [GEOADMIN, NOMINATIM], "request_timeout": 8, "user_agent": "test", "referer": ""}
+        config["connect_timeout"] = 1
+        with (
+            mock.patch.object(geocoder, "get_plugin_config", lambda plugin, key, default=None: config[key]),
+            mock.patch.object(geocoder, "cache", mock.Mock(**{"get.return_value": None})),
+            mock.patch.object(geocoder.requests, "request", side_effect=responses) as request,
+        ):
+            try:
+                return geocode_address(address), request.call_count
+            except NoGeocodingResultError as exc:
+                return exc, request.call_count
+
+    def test_match_does_not_ask_nominatim(self):
+        result, calls = self.geocode("Bundesplatz 3, 3011 Bern", "Bundesplatz 3 <b>3011 Bern</b>", [])
+        self.assertEqual((result.label, calls), ("Bundesplatz 3 3011 Bern", 1))
+
+    def test_abroad_uses_nominatim(self):
+        hit = [{"lat": "52.5162699", "lon": "13.3777034", "display_name": "Pariser Platz 1, Berlin"}]
+        result, calls = self.geocode("Pariser Platz 1, 10117 Berlin", "Wagmattplatz 1 <b>6035 Perlen</b>", hit)
+        self.assertEqual((str(result.latitude), result.label, calls), ("52.516270", "Pariser Platz 1, Berlin", 2))
+
+    def test_no_match_anywhere(self):
+        result, calls = self.geocode("Pariser Platz 1, 10117 Berlin", "Wagmattplatz 1 <b>6035 Perlen</b>", [])
+        self.assertIsInstance(result, NoGeocodingResultError)
+        self.assertEqual(calls, 2)
+
+
+class BrowserFallbackTest(SimpleTestCase):
+    address = "Bundesplatz 3, 3003 Bern"
+
+    def setUp(self):
+        keyed = {**NOMINATIM, "name": "keyed", "api_key": "secret", "api_key_param": "key"}
+        self.config = {
+            "providers": [{**GEOADMIN, "params": {"searchText": "{address}"}}, keyed, NOMINATIM],
+            "request_timeout": 8,
+            "connect_timeout": 1,
+        }
+        store = {}
+        cache = SimpleNamespace(get=store.get, set=lambda key, value, timeout: store.update({key: value}))
+        error = requests.ConnectionError("Network is unreachable")
+        for patcher in (
+            mock.patch.object(geocoder, "cache", cache),
+            mock.patch.object(geocoder, "get_plugin_config", self.get_config),
+            mock.patch("netbox_site_geodata.views.get_plugin_config", self.get_config),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(geocoder.requests, "request", side_effect=error)
+        self.request = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def get_config(self, plugin, key, default=None):
+        return self.config.get(key, default)
+
+    def post(self, **data):
+        request = RequestFactory().post("/", json.dumps(data), content_type="application/json")
+        request.user = SimpleNamespace(has_perm=lambda perm: True)
+        response = GeocodeSiteAddressView.as_view()(request)
+        return response.status_code, json.loads(response.content)
+
+    def test_unreachable_returns_lookups_without_secrets(self):
+        for _ in range(2):
+            status, data = self.post(address=self.address)
+            self.assertEqual(status, 200)
+            self.assertEqual([x["provider"] for x in data["browser_lookups"]], ["geoadmin", "nominatim"])
+            self.assertIn("searchText=Bundesplatz+3", data["browser_lookups"][0]["url"])
+            self.assertNotIn("secret", json.dumps(data))
+        # First provider only, and the second click does not try again
+        self.assertEqual(self.request.call_count, 1)
+
+    def test_fallback_disabled(self):
+        self.config["browser_fallback"] = False
+        self.assertEqual(self.post(address=self.address)[0], 502)
+
+    def test_browser_response_is_checked(self):
+        attrs = {"lat": 46.9467735, "lon": 7.4441919, "label": "Bundesplatz 3 <b>3011 Bern</b>"}
+        payload = {"results": [{"attrs": attrs}]}
+        status, data = self.post(address=self.address, provider="geoadmin", payload=payload)
+        self.assertEqual((status, data["latitude"], data["label"]), (200, "46.946774", "Bundesplatz 3 3011 Bern"))
+        self.assertEqual(self.post(address="Platz 1, Berlin", provider="geoadmin", payload=payload)[0], 404)
+        self.assertEqual(self.post(address=self.address, provider="nope", payload=payload)[0], 502)
+        for bad in (None, [], "x", 1):
+            self.assertEqual(self.post(address=self.address, provider="geoadmin", payload=bad)[0], 404)

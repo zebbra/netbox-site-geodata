@@ -1,0 +1,279 @@
+from decimal import Decimal, InvalidOperation
+from typing import Any, NamedTuple
+
+import jmespath  # type: ignore[reportMissingImports]
+import requests
+
+from django.core.cache import cache
+from django.utils.html import strip_tags
+from netbox.plugins import get_plugin_config
+
+from .matching import matches_swiss_label
+
+# Used when a provider has no label_jmespath in its config
+DEFAULT_LABEL_JMESPATH = {
+    "geoadmin": "results[0].attrs.label",
+    "nominatim": "[0].display_name",
+}
+
+
+class GeocodingError(Exception):
+    pass
+
+
+class NoGeocodingResultError(GeocodingError):
+    pass
+
+
+class ProviderUnreachableError(GeocodingError):
+    def __init__(self, message: str, position: int = 0):
+        super().__init__(message)
+        self.position = position  # index in the provider list
+
+
+class GeocodingResult(NamedTuple):
+    latitude: Decimal
+    longitude: Decimal
+    label: str  # address the provider matched, may be empty
+
+
+# Skip an unreachable provider for a while instead of running into the timeout on every click
+UNREACHABLE_CACHE_SECONDS = 900
+
+
+def _to_decimal(raw_value: str, field_name: str) -> Decimal:
+    try:
+        return Decimal(str(raw_value)).quantize(Decimal("0.000001"))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise GeocodingError(f"Invalid {field_name} value returned by geocoder: {raw_value!r}") from exc
+
+
+def _validate_coordinate_range(latitude: Decimal, longitude: Decimal):
+    if latitude < Decimal("-90") or latitude > Decimal("90"):
+        raise GeocodingError(f"Latitude out of range: {latitude}")
+    if longitude < Decimal("-180") or longitude > Decimal("180"):
+        raise GeocodingError(f"Longitude out of range: {longitude}")
+
+
+def _render_template(value: Any, address: str, api_key: str) -> Any:
+    if isinstance(value, str):
+        return value.replace("{address}", address).replace("{api_key}", api_key)
+    if isinstance(value, list):
+        return [_render_template(item, address, api_key) for item in value]
+    if isinstance(value, dict):
+        return {k: _render_template(v, address, api_key) for k, v in value.items()}
+    return value
+
+
+def _extract_result(payload: Any, provider: dict, address: str) -> GeocodingResult:
+    lat_expr = provider.get("lat_jmespath")
+    lon_expr = provider.get("lon_jmespath")
+    if not lat_expr or not lon_expr:
+        raise GeocodingError(f"Provider '{provider.get('name', 'unknown')}' is missing lat/lon jmespath config")
+
+    latitude_raw = jmespath.search(lat_expr, payload)
+    longitude_raw = jmespath.search(lon_expr, payload)
+    if latitude_raw is None or longitude_raw is None:
+        raise NoGeocodingResultError(
+            f"Provider '{provider.get('name', 'unknown')}' returned no usable coordinates "
+            f"(lat expr: {lat_expr}, lon expr: {lon_expr})"
+        )
+
+    latitude = _to_decimal(latitude_raw, "latitude")
+    longitude = _to_decimal(longitude_raw, "longitude")
+    _validate_coordinate_range(latitude, longitude)
+
+    label_expr = provider.get("label_jmespath") or DEFAULT_LABEL_JMESPATH.get(provider.get("name"))
+    label = jmespath.search(label_expr, payload) if label_expr else None
+    raw_label = str(label or "")
+    label = strip_tags(raw_label).strip()
+    if provider.get("verify_match", provider.get("name") == "geoadmin") and not matches_swiss_label(address, raw_label):
+        raise NoGeocodingResultError(f"closest match '{label}' is a different address")
+    return GeocodingResult(latitude, longitude, label)
+
+
+def _query_provider(address: str, provider: dict, default_timeout: int, default_headers: dict) -> GeocodingResult:
+    name = provider.get("name", "unknown")
+    url = provider.get("url")
+    if not url:
+        raise GeocodingError(f"Provider '{name}' is missing url")
+
+    api_key = str(provider.get("api_key", "") or "").strip()
+    method = str(provider.get("method", "GET")).upper()
+    # The connect timeout counts per IP address of the host, so keep it short
+    timeout = (
+        get_plugin_config("netbox_site_geodata", "connect_timeout", 1),
+        int(provider.get("timeout", default_timeout)),
+    )
+    unreachable_key = f"netbox_site_geodata:unreachable:{name}"
+    if cache.get(unreachable_key):
+        raise ProviderUnreachableError(f"{name} is not reachable from the NetBox server")
+
+    headers = dict(default_headers)
+    headers.update(_render_template(provider.get("headers", {}), address, api_key))
+    params = _render_template(provider.get("params", {}), address, api_key)
+    json_body = _render_template(provider.get("json_body", None), address, api_key)
+
+    api_key_header = provider.get("api_key_header")
+    api_key_param = provider.get("api_key_param")
+    if api_key:
+        if api_key_header:
+            headers[str(api_key_header)] = api_key
+        if api_key_param:
+            params[str(api_key_param)] = api_key
+
+    try:
+        response = requests.request(
+            method=method,
+            url=url,
+            params=params,
+            json=json_body,
+            headers=headers,
+            timeout=timeout,
+        )
+        response.raise_for_status()
+    except requests.ConnectionError as exc:
+        cache.set(unreachable_key, True, UNREACHABLE_CACHE_SECONDS)
+        raise ProviderUnreachableError(f"{name} is not reachable from the NetBox server: {exc}") from exc
+    except requests.RequestException as exc:
+        raise GeocodingError(f"{name} request failed: {exc}") from exc
+
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise GeocodingError(f"{name} returned invalid JSON") from exc
+
+    return _extract_result(payload, provider, address)
+
+
+def _normalize_provider_order(raw_order) -> list[str]:
+    if isinstance(raw_order, str):
+        items = [item.strip().lower() for item in raw_order.split(",") if item.strip()]
+    elif isinstance(raw_order, (list, tuple)):
+        items = [str(item).strip().lower() for item in raw_order if str(item).strip()]
+    else:
+        items = []
+
+    allowed = {"geoadmin", "nominatim"}
+    normalized = []
+    for item in items:
+        if item in allowed and item not in normalized:
+            normalized.append(item)
+
+    return normalized or ["nominatim"]
+
+
+def _providers_from_legacy_config() -> list[dict]:
+    provider_order = _normalize_provider_order(
+        get_plugin_config("netbox_site_geodata", "geocoding_providers", ["geoadmin", "nominatim"])
+    )
+    nominatim_url = get_plugin_config("netbox_site_geodata", "nominatim_url", "https://nominatim.openstreetmap.org/search")
+    geoadmin_url = get_plugin_config(
+        "netbox_site_geodata",
+        "geoadmin_url",
+        "https://api3.geo.admin.ch/rest/services/ech/SearchServer",
+    )
+    contact_email = get_plugin_config("netbox_site_geodata", "contact_email", "")
+
+    providers_map = {
+        "geoadmin": {
+            "name": "geoadmin",
+            "url": geoadmin_url,
+            "method": "GET",
+            "params": {
+                "type": "locations",
+                "searchText": "{address}",
+                "origins": "address",
+                "sr": 4326,
+                "limit": 1,
+            },
+            "lat_jmespath": "results[0].attrs.lat || results[0].attrs.y",
+            "lon_jmespath": "results[0].attrs.lon || results[0].attrs.x",
+        },
+        "nominatim": {
+            "name": "nominatim",
+            "url": nominatim_url,
+            "method": "GET",
+            "params": {
+                "q": "{address}",
+                "format": "jsonv2",
+                "limit": 1,
+                "email": contact_email or None,
+            },
+            "lat_jmespath": "[0].lat",
+            "lon_jmespath": "[0].lon",
+        },
+    }
+
+    return [providers_map[name] for name in provider_order if name in providers_map]
+
+
+def _get_providers() -> list[dict]:
+    providers = get_plugin_config("netbox_site_geodata", "providers", None) or _providers_from_legacy_config()
+    if not isinstance(providers, list) or not providers:
+        raise GeocodingError("No geocoding providers configured.")
+    return providers
+
+
+def get_browser_lookups(address: str, position: int = 0) -> list[dict]:
+    """
+    Requests the browser can send itself, from the given provider on. Only plain GET requests:
+    API keys and custom headers must not reach the browser.
+    """
+    lookups = []
+    for provider in _get_providers()[position:]:
+        if str(provider.get("method", "GET")).upper() != "GET":
+            continue
+        if any(provider.get(key) for key in ("api_key", "headers", "json_body")):
+            continue
+        params = _render_template(provider.get("params", {}), address, "")
+        url = requests.Request("GET", provider.get("url"), params=params).prepare().url
+        lookups.append({"provider": provider.get("name", "unknown"), "url": url})
+    return lookups
+
+
+def read_browser_response(address: str, provider_name: str, payload: Any) -> GeocodingResult:
+    """Evaluate a provider response fetched by the browser, with the same checks as for our own requests."""
+    for provider in _get_providers():
+        if provider.get("name", "unknown") == provider_name:
+            return _extract_result(payload, provider, address)
+    raise GeocodingError(f"Unknown provider '{provider_name}'")
+
+
+def geocode_address(address: str, stop_if_unreachable: bool = False) -> GeocodingResult:
+    """With stop_if_unreachable, raise ProviderUnreachableError instead of asking the next provider."""
+    if not address or not address.strip():
+        raise GeocodingError("Address is empty")
+
+    request_timeout = get_plugin_config("netbox_site_geodata", "request_timeout", 8)
+    user_agent = get_plugin_config("netbox_site_geodata", "user_agent", "netbox-site-geodata")
+    referer = get_plugin_config("netbox_site_geodata", "referer", "")
+    providers = _get_providers()
+
+    headers = {
+        "User-Agent": user_agent,
+        "Accept": "application/json",
+    }
+    if referer:
+        headers["Referer"] = referer
+
+    errors = []
+    no_result_count = 0
+    for position, provider in enumerate(providers):
+        provider_name = provider.get("name", "unknown")
+        try:
+            return _query_provider(address, provider, request_timeout, headers)
+        except NoGeocodingResultError as exc:
+            no_result_count += 1
+            errors.append(f"{provider_name}: {exc}")
+        except ProviderUnreachableError as exc:
+            if stop_if_unreachable:
+                raise ProviderUnreachableError(str(exc), position) from exc
+            errors.append(str(exc))
+        except GeocodingError as exc:
+            errors.append(f"{provider_name}: {exc}")
+
+    joined_errors = "; ".join(errors) if errors else "No geocoding provider configured."
+    if no_result_count == len(providers):
+        raise NoGeocodingResultError(f"No geocoding result found. {joined_errors}")
+    raise GeocodingError(f"All geocoding providers failed. {joined_errors}")
