@@ -419,6 +419,20 @@
         .replace(/ (\d{4} \D+)$/, "\n$1");
     }
 
+    // One line per provider that was asked
+    function showNotFound(cell, providers) {
+      cell.textContent = "not found";
+      providers.forEach(function (provider) {
+        var line = document.createElement("div");
+        line.className = "text-muted small";
+        var icon = document.createElement("i");
+        icon.className = "mdi mdi-close text-danger me-1";
+        icon.setAttribute("aria-hidden", "true");
+        line.append(icon, provider);
+        cell.appendChild(line);
+      });
+    }
+
     function showResult(row, result) {
       var data = row.dataset;
       var box = row.querySelector("input[name='apply']");
@@ -493,7 +507,7 @@
           label.title = error.message;
           if (error.noResult) {
             failures = 0;
-            label.textContent = "not found" + searchedAt(error);
+            showNotFound(label, error.providers);
             showSource(row, error);
             return;
           }
