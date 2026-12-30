@@ -22,7 +22,7 @@ Nothing is saved until the form or the preview is saved. Uses the standard site 
 ## Install
 
 ```sh
-pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.6.2
+pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.6.3
 python manage.py collectstatic --no-input
 ```
 
@@ -78,6 +78,7 @@ Asked in order until one has a result. If the first line of an address is a buil
 - `label_jmespath` is the matched address; `geoadmin` and `nominatim` have a default.
 - `min_interval` is the time between two requests in seconds, for all users together (default: 1 for `nominatim`, 0 for others).
 - `verify_match` (default: on for `geoadmin`, off for others) accepts a result only if street, house number, postal code and city match the address, otherwise the next provider is asked. geoadmin returns the closest Swiss address, also for addresses abroad. 3003 Bern also matches the other postal codes of Bern. Expects geoadmin labels.
+- geoadmin accepts at most 10 words: it gets the address without the country, and only the last 10 words of a longer one.
 - The older keys `geocoding_providers`, `geoadmin_url`, `nominatim_url` and `contact_email` only work with `providers` set to `None`.
 
 ### Providers by region
@@ -103,7 +104,7 @@ The server always checks the responses. It skips a provider it cannot reach for 
 
 `proxies` is only for this plugin; without it, `HTTP_PROXIES` of NetBox or the usual environment variables apply.
 
-`tls_strict: False` helps with TLS inspecting proxies if the server reports `Missing Authority Key Identifier` (Python 3.13 and newer). Certificates are still verified; add the CA of the proxy with `REQUESTS_CA_BUNDLE`.
+`tls_strict: False` helps with TLS inspecting proxies if the NetBox log shows `Missing Authority Key Identifier` (Python 3.13 and newer). Certificates are still verified; add the CA of the proxy with `REQUESTS_CA_BUNDLE`.
 
 ### Privacy
 

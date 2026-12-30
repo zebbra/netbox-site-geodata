@@ -1,4 +1,5 @@
 import logging
+import re
 import ssl
 import time
 import zlib
@@ -56,6 +57,10 @@ class GeocodingResult(NamedTuple):
     attribution: str = ""
 
 
+# geoadmin answers 400 if there are more words
+GEOADMIN_MAX_WORDS = 10
+SWITZERLAND = {"switzerland", "schweiz", "suisse", "svizzera", "svizra", "ch"}
+
 # Skip an unreachable provider for a while instead of running into the timeout on every click
 UNREACHABLE_CACHE_SECONDS = 900
 
@@ -76,6 +81,20 @@ def address_variants(address: str) -> list[str]:
     if sum(any(c.isdigit() for c in line) for line in lines[1:]) < 2:
         return [address]
     return [address, "\n".join(lines[1:])]
+
+
+def _search_text(provider: dict, address: str) -> str:
+    """What to send. geoadmin: without country, and only the end of a long address, where street and city are."""
+    if provider.get("name") != "geoadmin":
+        return address
+    lines = [line for line in address.splitlines() if line.strip(" ,.").casefold() not in SWITZERLAND]
+    words = [word for word in " ".join(lines).split() if any(c.isalnum() for c in word)]
+    return " ".join(words[-GEOADMIN_MAX_WORDS:])
+
+
+def _log_failure(name: str, exc: Exception):
+    # The URL has the address in it
+    logger.warning("%s: %s", name, re.sub(r"\?[^\s)]+", "?...", str(exc)))
 
 
 def _wait_for_slot(provider: dict):
@@ -197,12 +216,13 @@ def _query_provider(address: str, provider: dict, default_timeout: int, default_
     # With the proxies in the key, a changed proxy is tried at once
     unreachable_key = f"netbox_site_geodata:unreachable:{name}:{zlib.crc32(repr(proxies).encode())}"
     if cache.get(unreachable_key):
-        raise ProviderUnreachableError(f"{name} is not reachable from the NetBox server")
+        raise ProviderUnreachableError("not reachable from the NetBox server")
 
     headers = dict(default_headers)
-    headers.update(_render_template(provider.get("headers", {}), address, api_key))
-    params = _render_template(provider.get("params", {}), address, api_key)
-    json_body = _render_template(provider.get("json_body", None), address, api_key)
+    text = _search_text(provider, address)
+    headers.update(_render_template(provider.get("headers", {}), text, api_key))
+    params = _render_template(provider.get("params", {}), text, api_key)
+    json_body = _render_template(provider.get("json_body", None), text, api_key)
 
     api_key_header = provider.get("api_key_header")
     api_key_param = provider.get("api_key_param")
@@ -226,14 +246,22 @@ def _query_provider(address: str, provider: dict, default_timeout: int, default_
         response.raise_for_status()
     except requests.ConnectionError as exc:
         cache.set(unreachable_key, True, UNREACHABLE_CACHE_SECONDS)
-        raise ProviderUnreachableError(f"{name} is not reachable from the NetBox server: {exc}") from exc
+        _log_failure(name, exc)
+        raise ProviderUnreachableError("not reachable from the NetBox server") from exc
+    except requests.Timeout as exc:
+        _log_failure(name, exc)
+        raise GeocodingError("no answer in time") from exc
+    except requests.HTTPError as exc:
+        _log_failure(name, exc)
+        raise GeocodingError(f"request rejected (HTTP {exc.response.status_code})") from exc
     except requests.RequestException as exc:
-        raise GeocodingError(f"{name} request failed: {exc}") from exc
+        _log_failure(name, exc)
+        raise GeocodingError("request failed") from exc
 
     try:
         payload = response.json()
     except ValueError as exc:
-        raise GeocodingError(f"{name} returned invalid JSON") from exc
+        raise GeocodingError("invalid answer") from exc
 
     return _extract_result(payload, provider, address)
 
@@ -324,7 +352,7 @@ def get_browser_lookups(address: str, position: int = 0, names: list[str] | None
         if any(provider.get(key) for key in ("api_key", "headers", "json_body")):
             continue
         for variant in address_variants(address):
-            params = _render_template(provider.get("params", {}), variant, "")
+            params = _render_template(provider.get("params", {}), _search_text(provider, variant), "")
             url = requests.Request("GET", provider.get("url"), params=params).prepare().url
             lookups.append({"provider": provider.get("name", "unknown"), "url": url, "address": variant})
     return lookups
@@ -382,7 +410,7 @@ def geocode_address(
         except ProviderUnreachableError as exc:
             if stop_if_unreachable:
                 raise ProviderUnreachableError(str(exc), position) from exc
-            errors.append(str(exc))
+            errors.append(f"{provider_name}: {exc}")
         except GeocodingError as exc:
             errors.append(f"{provider_name}: {exc}")
 
@@ -390,4 +418,4 @@ def geocode_address(
     if no_result_count == len(providers):
         asked = [provider.get("name", "unknown") for provider in providers]
         raise NoGeocodingResultError(f"No geocoding result found. {joined_errors}", asked)
-    raise GeocodingError(f"All geocoding providers failed. {joined_errors}")
+    raise GeocodingError(f"No coordinates found. {joined_errors}")

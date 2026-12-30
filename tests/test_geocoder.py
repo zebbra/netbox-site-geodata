@@ -346,3 +346,24 @@ class BrowserFallbackTest(SimpleTestCase):
                 self.set_region(*slugs)
                 self.assertEqual(self.asked(), expected)
                 self.assertEqual(self.asked(bulk=True), expected)
+
+    def test_geoadmin_search_text(self):
+        for address, expected in (
+            ("Bundesplatz 3\r\n3003 Bern\r\nSwitzerland", "Bundesplatz 3 3003 Bern"),
+            ("Museum / Archive\nBundesplatz 3\n3003 Bern", "Museum Archive Bundesplatz 3 3003 Bern"),
+            ("a b c d e f g h i\nBundesplatz 3, 3003 Bern", "d e f g h i Bundesplatz 3, 3003 Bern"),
+        ):
+            self.assertEqual(geocoder._search_text(GEOADMIN, address), expected)
+            self.assertEqual(geocoder._search_text(NOMINATIM, address), address)
+
+    def test_errors_are_short(self):
+        response = requests.Response()
+        response.status_code, response.url = 400, "https://example.com/?q=Secret+Street"
+        self.request.side_effect = None
+        self.request.return_value = response
+        with self.assertLogs("netbox_site_geodata", "WARNING") as logs:
+            status, data = self.post(address=self.address)
+        self.assertEqual(status, 502)
+        self.assertIn("geoadmin: request rejected (HTTP 400)", data["error"])
+        self.assertNotIn("http", data["error"])
+        self.assertNotIn("Secret", str(logs.output))

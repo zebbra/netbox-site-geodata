@@ -1,6 +1,6 @@
 [project]
 name = "netbox-site-geodata"
-version = "0.6.2"
+version = "0.6.3"
 description = "NetBox plugin to fetch site coordinates from the physical address"
 readme = "README.md"
 license = "MIT"
