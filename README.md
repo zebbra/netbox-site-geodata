@@ -11,7 +11,7 @@ Nothing is saved until the form is saved. Uses the standard site fields only: no
 ## Install
 
 ```sh
-pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.2.1
+pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.2.2
 python manage.py collectstatic --no-input
 ```
 

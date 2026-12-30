@@ -1,3 +1,4 @@
+import logging
 import ssl
 import zlib
 from decimal import Decimal, InvalidOperation
@@ -15,6 +16,8 @@ from urllib3.util.ssl_ import create_urllib3_context
 from utilities.proxy import resolve_proxies
 
 from .matching import matches_swiss_label
+
+logger = logging.getLogger(__name__)
 
 # Used when a provider has no label_jmespath in its config
 DEFAULT_LABEL_JMESPATH = {
@@ -87,10 +90,8 @@ def _extract_result(payload: Any, provider: dict, address: str) -> GeocodingResu
     latitude_raw = jmespath.search(lat_expr, payload)
     longitude_raw = jmespath.search(lon_expr, payload)
     if latitude_raw is None or longitude_raw is None:
-        raise NoGeocodingResultError(
-            f"Provider '{provider.get('name', 'unknown')}' returned no usable coordinates "
-            f"(lat expr: {lat_expr}, lon expr: {lon_expr})"
-        )
+        logger.debug("%s: no coordinates at %r / %r", provider.get("name"), lat_expr, lon_expr)
+        raise NoGeocodingResultError("no result")
 
     latitude = _to_decimal(latitude_raw, "latitude")
     longitude = _to_decimal(longitude_raw, "longitude")

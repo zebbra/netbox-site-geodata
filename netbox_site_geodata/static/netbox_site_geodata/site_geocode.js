@@ -1,6 +1,10 @@
 (function () {
   "use strict";
 
+  var NO_RESULT_HINT =
+    "Keine Geodaten gefunden. Adresse prüfen und vereinfachen: nur Strasse Nr. und PLZ Ort, ohne Gebäudename. " +
+    "Danach die Adresse mit Ctrl+Z zurücksetzen und speichern.";
+
   function isSiteEditPage() {
     var path = window.location.pathname || "";
     if (!path.includes("/dcim/sites/")) {
@@ -21,6 +25,7 @@
 
   function updateStatus(statusEl, message, type) {
     statusEl.textContent = message || "";
+    statusEl.title = "";
     statusEl.className = "ms-2 small";
     if (type === "success") {
       statusEl.classList.add("text-success");
@@ -43,7 +48,9 @@
     }).then(function (response) {
       return response.json().then(function (payload) {
         if (!response.ok) {
-          throw new Error((payload && payload.error) || "Geocoding fehlgeschlagen.");
+          var error = new Error((payload && payload.error) || "Geocoding fehlgeschlagen.");
+          error.noResult = response.status === 404;
+          throw error;
         }
         return payload;
       });
@@ -74,7 +81,19 @@
   // The server evaluates each response, so the same checks apply.
   function lookupInBrowser(endpoint, address, lookups, errors) {
     if (!lookups.length) {
-      return Promise.reject(new Error("Keine Geodaten gefunden. " + errors.join("; ")));
+      var failure = new Error(
+        "Keine Geodaten gefunden. " +
+          errors
+            .map(function (error) {
+              return error.message;
+            })
+            .join("; ")
+      );
+      // Only if every provider answered; otherwise the technical reason matters
+      failure.noResult = errors.every(function (error) {
+        return error.noResult;
+      });
+      return Promise.reject(failure);
     }
     var lookup = lookups[0];
     return fetchProvider(lookup.url)
@@ -86,7 +105,7 @@
           endpoint,
           address,
           lookups.slice(1),
-          errors.concat(lookup.provider + ": " + error.message)
+          errors.concat({ message: lookup.provider + ": " + error.message, noResult: error.noResult })
         );
       });
   }
@@ -134,7 +153,9 @@
             return lookup.catch(function (browserError) {
               updateStatus(status, "Hole Geodaten über den Server...", "info");
               return postJson(endpoint, { address: address, source: "backend" }).catch(function (error) {
-                throw new Error(browserError.message + " Server: " + error.message);
+                var failure = new Error(browserError.message + " Server: " + error.message);
+                failure.noResult = error.noResult;
+                throw failure;
               });
             });
           }
@@ -152,6 +173,11 @@
           );
         })
         .catch(function (error) {
+          if (error.noResult) {
+            updateStatus(status, NO_RESULT_HINT, "error");
+            status.title = error.message;
+            return;
+          }
           updateStatus(status, error.message || "Unbekannter Fehler beim Geocoding.", "error");
         })
         .finally(function () {
