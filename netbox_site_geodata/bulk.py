@@ -54,10 +54,10 @@ class BulkGeocodeView(ConditionalLoginRequiredMixin, View):
         limit = get_plugin_config("netbox_site_geodata", "bulk_max_sites", 500)
         sites = list(sites[: limit + 1])
         if not sites:
-            messages.warning(request, "Keine Sites ausgewählt.")
+            messages.warning(request, "No sites selected.")
             return redirect(return_url)
         if len(sites) > limit:
-            messages.error(request, f"Mehr als {limit} Sites ausgewählt, bitte die Auswahl einschränken.")
+            messages.error(request, f"More than {limit} sites selected, narrow the selection down.")
             return redirect(return_url)
         interval = get_plugin_config("netbox_site_geodata", "bulk_interval", 1.5)
         lookups = sum(bool(site.physical_address.strip()) for site in sites)
@@ -81,15 +81,15 @@ class BulkGeocodeView(ConditionalLoginRequiredMixin, View):
                 pk, latitude, longitude, stamp = token.split("|")
                 pk, latitude, longitude = int(pk), Decimal(latitude), Decimal(longitude)
             except (ValueError, InvalidOperation):
-                skipped.append("ungültige Zeile")
+                skipped.append("invalid row")
                 continue
             with transaction.atomic():
                 site = sites.select_for_update(of=("self",)).filter(pk=pk).first()
                 if site is None:
-                    skipped.append(f"Site {pk}: nicht gefunden oder keine Berechtigung")
+                    skipped.append(f"Site {pk}: not found or no permission")
                     continue
                 if _stamp(site) != stamp:
-                    skipped.append(f"{site}: seit der Vorschau geändert")
+                    skipped.append(f"{site}: changed since the preview")
                     continue
                 site.snapshot()
                 site.latitude, site.longitude = latitude, longitude
@@ -101,19 +101,19 @@ class BulkGeocodeView(ConditionalLoginRequiredMixin, View):
                 site.save()
                 saved += 1
         if saved:
-            messages.success(request, f"Koordinaten gespeichert: {saved} Site(s).")
+            messages.success(request, f"Coordinates saved for {saved} site(s).")
         elif not skipped:
-            messages.warning(request, "Nichts ausgewählt, nichts geändert.")
+            messages.warning(request, "No rows ticked, nothing changed.")
         if skipped:
-            more = f" und {len(skipped) - 10} weitere" if len(skipped) > 10 else ""
-            messages.warning(request, f"Nicht gespeichert: {', '.join(skipped[:10])}{more}")
+            more = f" and {len(skipped) - 10} more" if len(skipped) > 10 else ""
+            messages.warning(request, f"Not saved: {', '.join(skipped[:10])}{more}")
 
 
 class BulkGeocode(ObjectAction):
-    """ "Geodaten holen" under the site list."""
+    """ "Get coordinates" under the site list."""
 
     name = "bulk_geocode"
-    label = "Geodaten holen"
+    label = "Get coordinates"
     multi = True
     permissions_required = {"change"}
     template_name = "netbox_site_geodata/bulk_button.html"
@@ -130,4 +130,4 @@ def add_bulk_action():
         if BulkGeocode not in SiteListView.actions:
             SiteListView.actions = (*SiteListView.actions, BulkGeocode)
     except Exception:  # noqa: BLE001  any change in the core view
-        logger.warning('Could not add "Geodaten holen" to the site list')
+        logger.warning('Could not add "Get coordinates" to the site list')

@@ -1,14 +1,17 @@
-# Demo sites with public addresses. Idempotent.
+# Demo sites: public places in Switzerland and abroad. Idempotent.
 from dcim.models import Site
 
 for name, address, coordinates in (
     ("Bundeshaus", "Bundesplatz 3\n3003 Bern", None),
-    ("Bundeshaus West", "Bundeshaus West\nBundesgasse 3\n3003 Bern", None),
-    ("Kunstmuseum", "Kunstmuseum Bern\nHodlerstrasse 8\n3011 Bern", (46.9, 7.4)),
-    ("Berlin", "Pariser Platz 1\n10117 Berlin\nGermany", None),
-    ("No address", "", None),
+    ("Zürich HB", "Hauptbahnhof\nBahnhofplatz 15\n8001 Zürich", None),
+    ("Kunstmuseum Basel", "Kunstmuseum Basel\nSt. Alban-Graben 16\n4051 Basel", (47.55, 7.59)),
+    ("Palais des Nations", "Palais des Nations\nAvenue de la Paix 14\n1202 Genève", None),
+    ("KKL Luzern", "Europaplatz 1\n6003 Luzern", None),
+    ("Brandenburg Gate", "Pariser Platz\n10117 Berlin\nGermany", None),
+    ("Eiffel Tower", "5 Avenue Anatole France\n75007 Paris\nFrance", None),
+    ("Empire State Building", "350 5th Avenue\nNew York, NY 10118\nUSA", None),
 ):
-    slug = name.lower().replace(" ", "-")
+    slug = name.lower().replace(" ", "-").replace("ü", "ue")
     latitude, longitude = coordinates or (None, None)
     Site.objects.get_or_create(
         slug=slug, defaults={"name": name, "physical_address": address, "latitude": latitude, "longitude": longitude}

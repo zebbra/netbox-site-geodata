@@ -31,7 +31,7 @@
     }).then(function (response) {
       return response.json().then(function (payload) {
         if (!response.ok) {
-          var error = new Error((payload && payload.error) || "Geocoding fehlgeschlagen.");
+          var error = new Error((payload && payload.error) || "Lookup failed.");
           error.status = response.status;
           // Every provider answered, but none knows the address
           error.noResult = response.status === 404;
@@ -56,7 +56,7 @@
         return response.json();
       })
       .catch(function (error) {
-        throw new Error("Vom Browser nicht erreichbar (" + error.message + ")");
+        throw new Error("not reachable from the browser (" + error.message + ")");
       })
       .finally(function () {
         clearTimeout(timer);
@@ -75,7 +75,7 @@
     var messages = errors.map(function (error) {
       return error.message;
     });
-    var joined = new Error("Keine Geodaten gefunden. " + messages.join("; "));
+    var joined = new Error("No coordinates found. " + messages.join("; "));
     joined.providers = providers;
     joined.noResult = errors.every(function (error) {
       return error.noResult;
@@ -121,13 +121,13 @@
       if (!result.browser_lookups) {
         return result;
       }
-      onStatus("Hole Geodaten über den Browser...");
+      onStatus("Asking from the browser...");
       var lookup = lookupInBrowser(result.browser_lookups, bulk);
       if (!result.backend_next) {
         return lookup;
       }
       return lookup.catch(function (browserError) {
-        onStatus("Hole Geodaten über den Server...");
+        onStatus("Asking from the server...");
         return retryWhenBusy(function () {
           return postJson({ address: address, source: "backend", bulk: bulk });
         }).catch(function (error) {
@@ -153,7 +153,7 @@
   }
 
   function searchedAt(error) {
-    return error.providers && error.providers.length ? " (gesucht bei: " + error.providers.join(", ") + ")" : "";
+    return error.providers && error.providers.length ? " (searched at: " + error.providers.join(", ") + ")" : "";
   }
 
   // --- Button on the add and edit form ---
@@ -191,7 +191,7 @@
     button.id = "site-geocode-button";
     button.type = "button";
     button.className = "btn btn-outline-primary btn-sm";
-    button.innerText = "Geodaten holen";
+    button.innerText = "Get coordinates";
 
     var status = document.createElement("span");
     status.className = "ms-2 small text-muted";
@@ -199,12 +199,12 @@
     button.addEventListener("click", function () {
       var address = (addressInput.value || "").trim();
       if (!address) {
-        updateStatus(status, "Bitte zuerst eine Adresse eintragen.", "error");
+        updateStatus(status, "Enter a physical address first.", "error");
         return;
       }
 
       button.disabled = true;
-      updateStatus(status, "Hole Geodaten...", "info");
+      updateStatus(status, "Searching...", "info");
 
       lookupAddress(address, false, function (message) {
         updateStatus(status, message, "info");
@@ -214,8 +214,8 @@
           longitudeInput.value = result.longitude || "";
           updateStatus(
             status,
-            (result.label ? "Gefunden: " + result.label + "." : "Koordinaten aktualisiert.") +
-              " Bitte prüfen." +
+            (result.label ? "Found: " + result.label + "." : "Coordinates updated.") +
+              " Please check." +
               (result.attribution ? " (" + result.attribution + ")" : ""),
             "success"
           );
@@ -224,13 +224,13 @@
           if (error.noResult) {
             updateStatus(
               status,
-              "Keine Geodaten gefunden" + searchedAt(error) + ". Adresse prüfen oder vereinfachen.",
+              "No coordinates found" + searchedAt(error) + ". Check or simplify the address.",
               "error"
             );
             status.title = error.message;
             return;
           }
-          updateStatus(status, error.message || "Unbekannter Fehler beim Geocoding.", "error");
+          updateStatus(status, error.message || "Unknown error.", "error");
         })
         .finally(function () {
           button.disabled = false;
@@ -283,7 +283,7 @@
         result.label + (result.attribution ? " (" + result.attribution + ")" : "");
       var known = data.latitude !== "" && data.longitude !== "";
       if (known && Number(data.latitude) === Number(result.latitude) && Number(data.longitude) === Number(result.longitude)) {
-        row.querySelector(".geodata-new").textContent = "unverändert";
+        row.querySelector(".geodata-new").textContent = "unchanged";
         return;
       }
       row.querySelector(".geodata-new").textContent = result.latitude + ", " + result.longitude;
@@ -295,24 +295,24 @@
 
     function finish(message) {
       stop.disabled = true;
-      status.textContent = message + " Gefunden: " + counts.found + ", ohne Treffer: " + counts.missing + ".";
+      status.textContent = message + " Found: " + counts.found + ", not found: " + counts.missing + ".";
     }
 
     function next(index) {
       if (stopped) {
-        finish("Gestoppt.");
+        finish("Stopped.");
         return;
       }
       if (index >= rows.length) {
-        finish("Fertig.");
+        finish("Done.");
         return;
       }
       var row = rows[index];
       var label = row.querySelector(".geodata-label");
-      status.textContent = "Suche " + (index + 1) + " von " + rows.length + "...";
+      status.textContent = "Searching " + (index + 1) + " of " + rows.length + "...";
       var address = row.dataset.address.trim();
       if (!address) {
-        label.textContent = "keine Adresse";
+        label.textContent = "no address";
         counts.missing += 1;
         next(index + 1);
         return;
@@ -332,7 +332,7 @@
           label.title = error.message;
           if (error.noResult) {
             failures = 0;
-            label.textContent = "nichts gefunden" + searchedAt(error);
+            label.textContent = "not found" + searchedAt(error);
             return;
           }
           label.textContent = error.message;
@@ -340,7 +340,7 @@
         })
         .then(function () {
           if (failures >= 3) {
-            finish("Abgebrochen nach 3 Fehlern in Folge.");
+            finish("Stopped after 3 errors in a row.");
             return;
           }
           return wait(Math.max(0, interval - (Date.now() - start))).then(function () {

@@ -29,28 +29,28 @@ def token(site, latitude="47.5", longitude="8.5", stamp=None):
 with transaction.atomic():
     admin = Client()
     admin.force_login(User.objects.get(username="admin"))
-    site, other = Site.objects.get(slug="kunstmuseum"), Site.objects.get(slug="berlin")
+    site, other = Site.objects.get(slug="kunstmuseum-basel"), Site.objects.get(slug="brandenburg-gate")
 
     check(b'name="_geocode"' in admin.get("/dcim/sites/").content, "button under the site list")
     page = admin.post(URL, {"pk": [site.pk, other.pk], "return_url": "https://evil.example/"})
     check(page.content.count(b"data-pk=") == 2, "preview lists the selection")
     check(b"evil.example" not in page.content, "foreign return URL is ignored")
-    page = admin.post(f"{URL}?q=berlin", {"_all": "on"})
+    page = admin.post(f"{URL}?q=brandenburg", {"_all": "on"})
     check(page.content.count(b"data-pk=") == 1, "select all uses the filter of the list")
     site.refresh_from_db()
-    check(str(site.latitude) == "46.900000", "preview changes nothing")
+    check(str(site.latitude) == "47.550000", "preview changes nothing")
 
     old = token(site)
     admin.post(URL, {"_apply": "", "apply": [old]})
     site.refresh_from_db()
     check((str(site.latitude), str(site.longitude)) == ("47.500000", "8.500000"), "ticked row is saved")
     change = ObjectChange.objects.filter(changed_object_id=site.pk, action="update").order_by("-time").first()
-    check(change and float(change.prechange_data["latitude"]) == 46.9, "changelog has the old value")
+    check(change and float(change.prechange_data["latitude"]) == 47.55, "changelog has the old value")
     check(change and float(change.postchange_data["latitude"]) == 47.5, "changelog has the new value")
 
     page = admin.post(URL, {"_apply": "", "apply": [token(site, "10", stamp=old.split("|")[3])]}, follow=True)
     site.refresh_from_db()
-    check(str(site.latitude) == "47.500000" and "seit der Vorschau geändert" in page.content.decode(), "stale row is skipped")
+    check(str(site.latitude) == "47.500000" and "changed since the preview" in page.content.decode(), "stale row is skipped")
     for bad in (token(site, "95"), token(site, "NaN"), "x", f"{site.pk}|1|2"):
         status = admin.post(URL, {"_apply": "", "apply": [bad]}).status_code
         site.refresh_from_db()
@@ -61,7 +61,7 @@ with transaction.atomic():
     client.force_login(user)
     check(client.post(URL, {"pk": [site.pk]}).status_code == 403, "no permission")
     permission = ObjectPermission.objects.create(
-        name="one site", actions=["view", "change"], constraints={"slug": "berlin"}
+        name="one site", actions=["view", "change"], constraints={"slug": "brandenburg-gate"}
     )
     permission.object_types.add(ObjectType.objects.get_for_model(Site))
     permission.users.add(user)

@@ -2,17 +2,25 @@
 
 Fetch the coordinates of a NetBox site from its physical address.
 
-- **Geodaten holen** button on the site add and edit form; fills latitude and longitude and shows the matched address
-- **Geodaten holen** under the site list for many sites, with a preview
+- **Get coordinates** button on the site add and edit form; fills latitude and longitude and shows the matched address
+- **Get coordinates** under the site list for many sites, with a preview
 - Swiss addresses from [geoadmin](https://api3.geo.admin.ch) (swisstopo), all others from [Nominatim](https://nominatim.org) (OpenStreetMap); other providers by configuration
 - Asked from the NetBox server (proxy possible), from the user's browser, or both in any order
+
+![Bulk preview](docs/bulk-preview.png)
+
+A site in Switzerland (geoadmin) and one abroad (Nominatim):
+
+![Site in Switzerland](docs/site-form.png)
+
+![Site abroad](docs/site-form-abroad.png)
 
 Nothing is saved until the form or the preview is saved. Uses the standard site fields only: no custom fields, no database migrations.
 
 ## Install
 
 ```sh
-pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.3.0
+pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.3.1
 python manage.py collectstatic --no-input
 ```
 
@@ -98,9 +106,9 @@ To switch a provider off, leave it out of `providers`.
 
 ## Bulk lookup
 
-Select sites in the site list and click **Geodaten holen**. The page looks the sites up one by one and shows what would change; only ticked rows are saved. Rows with existing coordinates are not ticked by default. Sites without coordinates: `/dcim/sites/?latitude__empty=true`.
+Select sites in the site list and click **Get coordinates**. The page looks the sites up one by one and shows what would change; only ticked rows are saved. Rows with existing coordinates are not ticked by default. Sites without coordinates: `/dcim/sites/?latitude__empty=true`.
 
-- Keep the page open until the search has finished. **Suche stoppen** keeps the results so far.
+- Keep the page open until the search has finished. **Stop search** keeps the results so far.
 - A site that was changed since the preview is skipped.
 - Only `bulk_providers` are asked, by default geoadmin: 90 seconds for 60 sites, within its limit of 40 requests per minute. Do not add the public Nominatim server, its policy discourages bulk geocoding.
 
