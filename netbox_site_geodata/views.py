@@ -3,7 +3,6 @@ import json
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.http import JsonResponse
 from django.views import View
-from netbox.plugins import get_plugin_config
 
 from .services import (
     GeocodingError,
@@ -11,14 +10,16 @@ from .services import (
     ProviderUnreachableError,
     geocode_address,
     get_browser_lookups,
+    get_fetch_order,
     read_browser_response,
 )
 
 
 class GeocodeSiteAddressView(PermissionRequiredMixin, View):
     """
-    POST {address}: coordinates, or {browser_lookups} if the server cannot reach a provider.
+    POST {address}: coordinates, or {browser_lookups, backend_next} if the browser has to ask.
     POST {address, provider, payload}: coordinates from a provider response fetched by the browser.
+    POST {address, source: "backend"}: ask from the server, after the browser found nothing.
     """
 
     def has_permission(self):
@@ -38,14 +39,15 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
         try:
             if "payload" in data:
                 result = read_browser_response(address, data.get("provider"), data["payload"])
+            elif data.get("source") == "backend":
+                # The browser was first and found nothing
+                if "backend" not in get_fetch_order():
+                    raise GeocodingError("The NetBox server may not ask the providers")
+                result = geocode_address(address)
             else:
-                browser_fallback = get_plugin_config("netbox_site_geodata", "browser_fallback", True)
-                try:
-                    result = geocode_address(address, stop_if_unreachable=browser_fallback)
-                except ProviderUnreachableError as exc:
-                    if lookups := get_browser_lookups(address, exc.position):
-                        return JsonResponse({"browser_lookups": lookups})
-                    result = geocode_address(address)
+                result = self._start(address)
+                if isinstance(result, dict):
+                    return JsonResponse(result)
         except NoGeocodingResultError as exc:
             return JsonResponse({"error": str(exc)}, status=404)
         except GeocodingError as exc:
@@ -58,6 +60,25 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
                 "label": result.label,
             }
         )
+
+    @staticmethod
+    def _start(address):
+        """Coordinates, or the requests for the browser."""
+        order = get_fetch_order()
+        if order[0] == "browser":
+            backend_next = "backend" in order
+            if lookups := get_browser_lookups(address):
+                return {"browser_lookups": lookups, "backend_next": backend_next}
+            if not backend_next:
+                raise GeocodingError("No provider can be asked by the browser")
+            return geocode_address(address)
+
+        try:
+            return geocode_address(address, stop_if_unreachable="browser" in order)
+        except ProviderUnreachableError as exc:
+            if lookups := get_browser_lookups(address, exc.position):
+                return {"browser_lookups": lookups, "backend_next": False}
+            return geocode_address(address)
 
     @staticmethod
     def _get_data(request) -> dict:

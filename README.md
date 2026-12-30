@@ -4,14 +4,14 @@ Fetch the coordinates of a NetBox site from its physical address.
 
 - **Geodaten holen** button on the site add and edit form; fills latitude and longitude and shows the matched address
 - Swiss addresses from [geoadmin](https://api3.geo.admin.ch) (swisstopo), all others from [Nominatim](https://nominatim.org) (OpenStreetMap); other providers by configuration
-- If the NetBox server has no internet access, the user's browser asks the providers
+- Asked from the NetBox server (proxy possible), from the user's browser, or both in any order
 
 Nothing is saved until the form is saved. Uses the standard site fields only: no custom fields, no database migrations.
 
 ## Install
 
 ```sh
-pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.1.2
+pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.2.0
 python manage.py collectstatic --no-input
 ```
 
@@ -23,7 +23,8 @@ Without `collectstatic` the button does not appear. In a container image, run it
 PLUGINS = ["netbox_site_geodata"]
 PLUGINS_CONFIG = {
     "netbox_site_geodata": {
-        "browser_fallback": True,
+        "fetch_order": ["backend", "browser"],
+        "proxies": None,         # {"https": "http://proxy.example.com:8080"}
         "connect_timeout": 1,    # seconds, per IP address of the provider
         "request_timeout": 8,    # seconds, waiting for the response
         "user_agent": "netbox-site-geodata",
@@ -63,9 +64,21 @@ Asked in order until one has a result:
 - `verify_match` (default: on for `geoadmin`, off for others) accepts a result only if street, house number, postal code and city match the address, otherwise the next provider is asked. geoadmin returns the closest Swiss address, also for addresses abroad. 3003 Bern also matches the other postal codes of Bern. Expects geoadmin labels.
 - The older keys `geocoding_providers`, `geoadmin_url`, `nominatim_url` and `contact_email` only work with `providers` set to `None`.
 
-### Browser fallback and privacy
+### Server or browser
 
-The address is sent to the providers. If the server cannot reach one, the browser asks it and the remaining ones; the server still checks the responses and skips that provider for 15 minutes. The providers then see the user's IP address and the NetBox hostname (`Origin` header). Providers with an API key, headers or a method other than GET are never asked by the browser.
+| `fetch_order` | Behaviour |
+|---|---|
+| `["backend", "browser"]` | default: the browser asks if the server cannot reach a provider |
+| `["browser", "backend"]` | the server asks if the browser finds nothing |
+| `["backend"]` / `["browser"]` | only one of them |
+
+The server always checks the responses. It skips a provider it cannot reach for 15 minutes.
+
+`proxies` is only for this plugin; without it, `HTTP_PROXIES` of NetBox or the usual environment variables apply.
+
+### Privacy
+
+The address is sent to the providers. If the browser asks, they also see the user's IP address and the NetBox hostname (`Origin` header). Providers with an API key, headers or a method other than GET are never asked by the browser.
 
 For the public Nominatim server, see its [usage policy](https://operations.osmfoundation.org/policies/nominatim/).
 

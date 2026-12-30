@@ -5,7 +5,7 @@ class NetboxSiteGeodataPluginConfig(PluginConfig):
     name = "netbox_site_geodata"
     verbose_name = "NetBox Site Geodata"
     description = "Fetch and populate site coordinates from the physical address"
-    version = "0.1.2"
+    version = "0.2.0"
     base_url = "site-geodata"
     min_version = "3.5.0"
     author = "Simon Obi"
@@ -44,8 +44,10 @@ class NetboxSiteGeodataPluginConfig(PluginConfig):
         "nominatim_url": "https://nominatim.openstreetmap.org/search",
         "request_timeout": 8,
         "connect_timeout": 1,
-        # Let the browser ask the providers if the NetBox server cannot reach them
-        "browser_fallback": True,
+        # Who asks the providers, in this order: the NetBox server ("backend") and/or the user's "browser"
+        "fetch_order": ["backend", "browser"],
+        # Only for this plugin, e.g. {"https": "http://proxy.example.com:8080"}; default: HTTP_PROXIES of NetBox
+        "proxies": None,
         "user_agent": "netbox-site-geodata",
         "contact_email": "",
         "referer": "",

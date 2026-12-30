@@ -70,7 +70,7 @@
       });
   }
 
-  // The NetBox server cannot reach the providers: ask them one by one from here.
+  // Ask the providers one by one from the browser.
   // The server evaluates each response, so the same checks apply.
   function lookupInBrowser(endpoint, address, lookups, errors) {
     if (!lookups.length) {
@@ -127,7 +127,16 @@
         .then(function (result) {
           if (result.browser_lookups) {
             updateStatus(status, "Hole Geodaten über den Browser...", "info");
-            return lookupInBrowser(endpoint, address, result.browser_lookups, []);
+            var lookup = lookupInBrowser(endpoint, address, result.browser_lookups, []);
+            if (!result.backend_next) {
+              return lookup;
+            }
+            return lookup.catch(function (browserError) {
+              updateStatus(status, "Hole Geodaten über den Server...", "info");
+              return postJson(endpoint, { address: address, source: "backend" }).catch(function (error) {
+                throw new Error(browserError.message + " Server: " + error.message);
+              });
+            });
           }
           return result;
         })

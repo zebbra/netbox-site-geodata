@@ -1,12 +1,15 @@
+import zlib
 from decimal import Decimal, InvalidOperation
 from typing import Any, NamedTuple
 
 import jmespath  # type: ignore[reportMissingImports]
 import requests
 
+from django.conf import settings
 from django.core.cache import cache
 from django.utils.html import strip_tags
 from netbox.plugins import get_plugin_config
+from utilities.proxy import resolve_proxies
 
 from .matching import matches_swiss_label
 
@@ -92,6 +95,22 @@ def _extract_result(payload: Any, provider: dict, address: str) -> GeocodingResu
     return GeocodingResult(latitude, longitude, label)
 
 
+def _get_proxies(url: str) -> dict:
+    """Proxies of the plugin, else those of NetBox. If empty, requests uses the environment variables."""
+    proxies = get_plugin_config("netbox_site_geodata", "proxies", None)
+    # NetBox fails in resolve_proxies() if HTTP_PROXIES is None
+    if not proxies and settings.HTTP_PROXIES is not None:
+        proxies = resolve_proxies(url=url)
+    return {scheme: proxy for scheme, proxy in (proxies or {}).items() if proxy}
+
+
+def get_fetch_order() -> list[str]:
+    order = get_plugin_config("netbox_site_geodata", "fetch_order", None) or ["backend", "browser"]
+    if not isinstance(order, (list, tuple)) or set(order) - {"backend", "browser"}:
+        raise GeocodingError('fetch_order must be a list of "backend" and/or "browser"')
+    return list(order)
+
+
 def _query_provider(address: str, provider: dict, default_timeout: int, default_headers: dict) -> GeocodingResult:
     name = provider.get("name", "unknown")
     url = provider.get("url")
@@ -105,7 +124,9 @@ def _query_provider(address: str, provider: dict, default_timeout: int, default_
         get_plugin_config("netbox_site_geodata", "connect_timeout", 1),
         int(provider.get("timeout", default_timeout)),
     )
-    unreachable_key = f"netbox_site_geodata:unreachable:{name}"
+    proxies = _get_proxies(url)
+    # With the proxies in the key, a changed proxy is tried at once
+    unreachable_key = f"netbox_site_geodata:unreachable:{name}:{zlib.crc32(repr(proxies).encode())}"
     if cache.get(unreachable_key):
         raise ProviderUnreachableError(f"{name} is not reachable from the NetBox server")
 
@@ -130,6 +151,7 @@ def _query_provider(address: str, provider: dict, default_timeout: int, default_
             json=json_body,
             headers=headers,
             timeout=timeout,
+            proxies=proxies,
         )
         response.raise_for_status()
     except requests.ConnectionError as exc:

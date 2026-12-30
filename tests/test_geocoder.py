@@ -56,7 +56,7 @@ class FallbackTest(SimpleTestCase):
         geoadmin = {"results": [{"attrs": {"lat": 47.1, "lon": 8.3, "label": label}}]}
         responses = [mock.Mock(**{"json.return_value": p}) for p in (geoadmin, nominatim)]
         config = {"providers": [GEOADMIN, NOMINATIM], "request_timeout": 8, "user_agent": "test", "referer": ""}
-        config["connect_timeout"] = 1
+        config.update(connect_timeout=1, proxies=None)
         with (
             mock.patch.object(geocoder, "get_plugin_config", lambda plugin, key, default=None: config[key]),
             mock.patch.object(geocoder, "cache", mock.Mock(**{"get.return_value": None})),
@@ -98,7 +98,6 @@ class BrowserFallbackTest(SimpleTestCase):
         for patcher in (
             mock.patch.object(geocoder, "cache", cache),
             mock.patch.object(geocoder, "get_plugin_config", self.get_config),
-            mock.patch("netbox_site_geodata.views.get_plugin_config", self.get_config),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -125,9 +124,45 @@ class BrowserFallbackTest(SimpleTestCase):
         # First provider only, and the second click does not try again
         self.assertEqual(self.request.call_count, 1)
 
-    def test_fallback_disabled(self):
-        self.config["browser_fallback"] = False
+    def test_backend_only(self):
+        self.config["fetch_order"] = ["backend"]
         self.assertEqual(self.post(address=self.address)[0], 502)
+
+    def test_browser_first(self):
+        for order, backend_next in ((["browser", "backend"], True), (["browser"], False)):
+            self.config["fetch_order"] = order
+            status, data = self.post(address=self.address)
+            self.assertEqual((status, len(data["browser_lookups"]), data["backend_next"]), (200, 2, backend_next))
+        self.assertEqual(self.request.call_count, 0)
+        # Browser only: the server must not ask, even if told to
+        self.assertEqual(self.post(address=self.address, source="backend")[0], 502)
+        self.assertEqual(self.request.call_count, 0)
+        self.config["fetch_order"] = ["browser", "backend"]
+        self.assertEqual(self.post(address=self.address, source="backend")[0], 502)
+        self.assertEqual(self.request.call_count, 3)
+
+    def test_invalid_order(self):
+        for order in (["server"], "browser"):
+            self.config["fetch_order"] = order
+            self.assertEqual(self.post(address=self.address)[0], 502)
+
+    def test_proxies(self):
+        url = "https://geoadmin.example"
+        for netbox, plugin, expected in (
+            (None, None, {}),
+            ({"http": None, "https": None}, None, {}),
+            ({"https": "http://netbox:1"}, None, {"https": "http://netbox:1"}),
+            ({"https": "http://netbox:1"}, {"https": "http://plugin:2"}, {"https": "http://plugin:2"}),
+        ):
+            with self.subTest(netbox=netbox, plugin=plugin), self.settings(HTTP_PROXIES=netbox):
+                self.config["proxies"] = plugin
+                self.assertEqual(geocoder._get_proxies(url), expected)
+        # A changed proxy is tried at once, although the provider was unreachable before
+        for proxy in ("http://a:1", "http://b:1"):
+            self.config["proxies"] = {"https": proxy}
+            self.post(address=self.address)
+            self.assertEqual(self.request.call_args.kwargs["proxies"], {"https": proxy})
+        self.assertEqual(self.request.call_count, 2)
 
     def test_browser_response_is_checked(self):
         attrs = {"lat": 46.9467735, "lon": 7.4441919, "label": "Bundesplatz 3 <b>3011 Bern</b>"}
