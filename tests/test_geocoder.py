@@ -96,10 +96,25 @@ class FallbackTest(SimpleTestCase):
         self.assertEqual((str(result.latitude), result.label, calls), ("52.516270", "Pariser Platz 1, Berlin", 2))
         self.assertEqual(result.attribution, "© OpenStreetMap contributors")
 
+    def test_nominatim_label(self):
+        tower = {"house_number": "5", "road": "Avenue Anatole France", "suburb": "Paris 7e Arrondissement"}
+        tower.update(city="Paris", state="Île-de-France", postcode="75007", country="France")
+        square = {"square": "Pariser Platz", "city": "Berlin", "postcode": "10117", "country": "Deutschland"}
+        for name, details, expected in (
+            ("Tour Eiffel", tower, "Tour Eiffel, 5 Avenue Anatole France, 75007 Paris, France"),
+            ("Pariser Platz", square, "Pariser Platz, 10117 Berlin, Deutschland"),
+            ("", {"road": "Dorfstrasse", "country": "Deutschland"}, "full name"),
+            ("", None, "full name"),
+        ):
+            with self.subTest(expected):
+                hit = [{"lat": "52.5", "lon": "13.4", "name": name, "display_name": "full name", "address": details}]
+                result, _ = self.geocode("Pariser Platz 1, 10117 Berlin", "Wagmattplatz 1 <b>6035 Perlen</b>", hit)
+                self.assertEqual((result.label, result.source), (expected, "OpenStreetMap"))
+
     def test_no_match_anywhere(self):
         result, calls = self.geocode("Pariser Platz 1, 10117 Berlin", "Wagmattplatz 1 <b>6035 Perlen</b>", [])
         self.assertIsInstance(result, NoGeocodingResultError)
-        self.assertEqual((result.providers, calls), (["geoadmin", "nominatim"], 2))
+        self.assertEqual((result.providers, calls), (["swisstopo", "OpenStreetMap"], 2))
 
     def test_second_try_without_building_name(self):
         # Rejected with and without the first line, then Nominatim finds the second variant only
@@ -223,7 +238,7 @@ class BrowserFallbackTest(SimpleTestCase):
         # Evaluating a response of the browser is not a request to a provider
         payload = {"results": []}
         status, data = self.post(address=self.address, provider="geoadmin", payload=payload, bulk=True)
-        self.assertEqual((status, data["providers"]), (404, ["geoadmin"]))
+        self.assertEqual((status, data["providers"]), (404, ["swisstopo"]))
 
     def answer(self, payload):
         self.request.side_effect = None
@@ -264,7 +279,7 @@ class BrowserFallbackTest(SimpleTestCase):
         self.assertIn("browser_lookups", self.post(address=original, bulk=True)[1])
         self.post(address="Xyzweg 9\n3003 Bern", last=True, **answer)
         status, data = self.post(address=original, bulk=True)
-        self.assertEqual((status, data["providers"]), (404, ["geoadmin"]))
+        self.assertEqual((status, data["providers"]), (404, ["swisstopo"]))
         self.assertIn("cached", data)
         self.user = 2
         self.assertIn("browser_lookups", self.post(address=original, bulk=True)[1])
@@ -334,13 +349,13 @@ class BrowserFallbackTest(SimpleTestCase):
             cache_days=0,
             region_providers={"ch": ["geoadmin", "nominatim"], "abroad": ["nominatim"], "vaduz": ["nominatim", "geoadmin"]},
         )
-        both = ["geoadmin", "nominatim"]
+        both = ["swisstopo", "OpenStreetMap"]
         for slugs, expected in (
             ((), both),
             (("other",), both),
             (("ch", "bern"), both),
-            (("abroad", "germany"), ["nominatim"]),
-            (("abroad", "vaduz"), ["nominatim", "geoadmin"]),
+            (("abroad", "germany"), ["OpenStreetMap"]),
+            (("abroad", "vaduz"), ["OpenStreetMap", "swisstopo"]),
         ):
             with self.subTest(slugs):
                 self.set_region(*slugs)
@@ -364,6 +379,6 @@ class BrowserFallbackTest(SimpleTestCase):
         with self.assertLogs("netbox_site_geodata", "WARNING") as logs:
             status, data = self.post(address=self.address)
         self.assertEqual(status, 502)
-        self.assertIn("geoadmin: request rejected (HTTP 400)", data["error"])
+        self.assertIn("swisstopo: request rejected (HTTP 400)", data["error"])
         self.assertNotIn("http", data["error"])
         self.assertNotIn("Secret", str(logs.output))

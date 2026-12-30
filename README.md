@@ -75,6 +75,7 @@ Asked in order until one has a result. If the first line of an address is a buil
 - `{address}` and `{api_key}` are replaced in `params`, `headers` and `json_body`.
 - `api_key_header` / `api_key_param` send the API key as header or parameter.
 - `attribution` is shown with the result; `geoadmin` and `nominatim` have a default.
+- `title` is the name shown to the user, default `name`; `geoadmin` is shown as swisstopo, `nominatim` as OpenStreetMap.
 - `label_jmespath` is the matched address; `geoadmin` and `nominatim` have a default.
 - `min_interval` is the time between two requests in seconds, for all users together (default: 1 for `nominatim`, 0 for others).
 - `verify_match` (default: on for `geoadmin`, off for others) accepts a result only if street, house number, postal code and city match the address, otherwise the next provider is asked. geoadmin returns the closest Swiss address, also for addresses abroad. 3003 Bern also matches the other postal codes of Bern. Expects geoadmin labels.

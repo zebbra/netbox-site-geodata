@@ -8,10 +8,11 @@
   {% csrf_token %}
   <input type="hidden" name="return_url" value="{{ return_url }}">
   <div class="card">
-    <h2 class="card-header">
-      Preview, nothing changed yet
-      <span class="ms-2 text-muted small" id="geodata-bulk-status">Searching, takes about {{ minutes }} min</span>
-    </h2>
+    <h2 class="card-header">Preview, nothing changed yet</h2>
+    <div class="px-3 py-2 border-bottom">
+      <div id="geodata-bulk-status" role="status">Searching, takes about {{ minutes }} min</div>
+      <div class="progress mt-2" style="height: 6px" id="geodata-bulk-progress" aria-hidden="true"><div class="progress-bar" style="width: 0"></div></div>
+    </div>
     <div class="table-responsive">
       <table class="table table-hover mb-0">
         <thead>
@@ -33,10 +34,10 @@
             <td><input type="checkbox" class="form-check-input" name="apply" value="" disabled aria-label="Apply {{ site }}"></td>
             <td>{{ site|linkify }}</td>
             <td>{{ site.physical_address|linebreaksbr|placeholder }}</td>
-            <td class="geodata-current">{% if site.latitude is not None and site.longitude is not None %}{{ site.latitude|stringformat:'s' }}, {{ site.longitude|stringformat:'s' }}{% else %}{{ ''|placeholder }}{% endif %}</td>
-            <td class="geodata-new"></td>
+            <td class="geodata-current text-nowrap">{% if site.latitude is not None and site.longitude is not None %}{{ site.latitude|stringformat:'s' }}, {{ site.longitude|stringformat:'s' }}{% else %}{{ ''|placeholder }}{% endif %}</td>
+            <td class="geodata-new text-nowrap"></td>
             <td class="geodata-label" style="white-space: pre-line"></td>
-            <td class="geodata-source" style="white-space: pre-line"></td>
+            <td class="geodata-source text-nowrap"></td>
           </tr>
           {% endwith %}
           {% endfor %}
@@ -44,6 +45,7 @@
       </table>
     </div>
   </div>
+  <div class="text-muted small mt-2" id="geodata-attribution"></div>
   <div class="text-muted mt-3">Sites with existing coordinates are not ticked by default. Keep this page open until the search is done.</div>
   <div class="text-end my-3">
     <a href="{{ return_url }}" class="btn btn-outline-secondary">Cancel</a>

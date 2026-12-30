@@ -93,6 +93,7 @@ class GeocodeSiteAddressView(PermissionRequiredMixin, View):
             "longitude": str(result.longitude),
             "label": result.label,
             "attribution": result.attribution,
+            "source": result.source,
         }
         remember(original, names, request.user, 200, body, from_browser)
         return JsonResponse(body)

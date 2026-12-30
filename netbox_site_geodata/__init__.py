@@ -32,6 +32,7 @@ class NetboxSiteGeodataPluginConfig(PluginConfig):
                 "params": {
                     "q": "{address}",
                     "format": "jsonv2",
+                    "addressdetails": 1,
                     "limit": 1,
                 },
                 "lat_jmespath": "[0].lat",

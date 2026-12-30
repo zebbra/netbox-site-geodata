@@ -140,9 +140,9 @@
         })
         .catch(function (error) {
           errors.push({
-            message: lookup.provider + ": " + error.message,
+            message: lookup.title + ": " + error.message,
             noResult: error.noResult,
-            providers: [lookup.provider],
+            providers: [lookup.title],
           });
           return next(index + 1);
         });
@@ -365,6 +365,9 @@
     var status = document.getElementById("geodata-bulk-status");
     var stop = document.getElementById("geodata-bulk-stop");
     var apply = document.getElementById("geodata-bulk-apply");
+    var progress = document.getElementById("geodata-bulk-progress");
+    var attribution = document.getElementById("geodata-attribution");
+    var attributions = [];
     var interval = parseFloat(form.dataset.interval) * 1000 || 1500;
     var counts = { found: 0, missing: 0, cached: 0 };
     var failures = 0;
@@ -397,13 +400,27 @@
       return meters < 999.5 ? Math.round(meters) + " m" : (meters / 1000).toFixed(1) + " km";
     }
 
+    // Small line below the content of a cell
+    function addNote(cell, text) {
+      var note = document.createElement("div");
+      note.className = "text-muted small";
+      note.textContent = text;
+      cell.appendChild(note);
+      return note;
+    }
+
     // Where the result is from, and when if it was remembered
     function showSource(row, result) {
-      var lines = result.attribution ? [result.attribution] : [];
+      var cell = row.querySelector(".geodata-source");
+      cell.textContent = result.source || "";
       if (result.cached) {
-        lines.push("cached " + localTime(result.cached));
+        addNote(cell, "cached " + localTime(result.cached));
       }
-      row.querySelector(".geodata-source").textContent = lines.join("\n");
+      // The full attribution is below the table, once per provider
+      if (result.attribution && attributions.indexOf(result.attribution) < 0) {
+        attributions.push(result.attribution);
+        attribution.textContent = "Data: " + attributions.join(", ");
+      }
     }
 
     function localTime(timestamp) {
@@ -423,13 +440,10 @@
     function showNotFound(cell, providers) {
       cell.textContent = "not found";
       providers.forEach(function (provider) {
-        var line = document.createElement("div");
-        line.className = "text-muted small";
         var icon = document.createElement("i");
         icon.className = "mdi mdi-close text-danger me-1";
         icon.setAttribute("aria-hidden", "true");
-        line.append(icon, provider);
-        cell.appendChild(line);
+        addNote(cell, provider).prepend(icon);
       });
     }
 
@@ -446,11 +460,7 @@
       var cell = row.querySelector(".geodata-new");
       showCoordinates(cell, result.latitude, result.longitude);
       if (known) {
-        var moved = document.createElement("div");
-        moved.className = "text-muted small";
-        moved.textContent =
-          distance(data.latitude, data.longitude, result.latitude, result.longitude) + " from current";
-        cell.appendChild(moved);
+        addNote(cell, distance(data.latitude, data.longitude, result.latitude, result.longitude) + " from current");
       }
       box.value = [data.pk, result.latitude, result.longitude, data.stamp].join("|");
       box.disabled = false;
@@ -460,6 +470,7 @@
 
     function finish(message) {
       stop.disabled = true;
+      progress.hidden = true;
       status.textContent =
         message +
         " Found: " +
@@ -482,6 +493,7 @@
       var row = rows[index];
       var label = row.querySelector(".geodata-label");
       status.textContent = "Searching " + (index + 1) + " of " + rows.length + "...";
+      progress.firstElementChild.style.width = (100 * index) / rows.length + "%";
       var address = row.dataset.address.trim();
       if (!address) {
         label.textContent = "no address";

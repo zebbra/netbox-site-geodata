@@ -33,6 +33,9 @@ DEFAULT_ATTRIBUTION = {
     "nominatim": "© OpenStreetMap contributors",
 }
 
+# Shown to the user. Used when a provider has no title in its config
+DEFAULT_TITLE = {"geoadmin": "swisstopo", "nominatim": "OpenStreetMap"}
+
 
 class GeocodingError(Exception):
     pass
@@ -55,6 +58,7 @@ class GeocodingResult(NamedTuple):
     longitude: Decimal
     label: str  # address the provider matched, may be empty
     attribution: str = ""
+    source: str = ""  # title of the provider
 
 
 # geoadmin answers 400 if there are more words
@@ -81,6 +85,26 @@ def address_variants(address: str) -> list[str]:
     if sum(any(c.isdigit() for c in line) for line in lines[1:]) < 2:
         return [address]
     return [address, "\n".join(lines[1:])]
+
+
+def _title(provider: dict) -> str:
+    name = provider.get("name", "unknown")
+    return provider.get("title") or DEFAULT_TITLE.get(name, name)
+
+
+def _nominatim_label(payload: Any) -> str:
+    """Place, street, city and country. Empty without "addressdetails" or city: display_name is used then."""
+    details = jmespath.search("[0].address", payload) or {}
+    city = next((details[key] for key in ("city", "town", "village", "municipality") if details.get(key)), "")
+    if not city:
+        return ""
+    road = next((details[key] for key in ("road", "pedestrian", "square", "footway") if details.get(key)), "")
+    street = f"{details.get('house_number', '')} {road}".strip() if road else ""
+    place = jmespath.search("[0].name", payload) or ""
+    if place in (road, city):
+        place = ""
+    parts = (place, street, f"{details.get('postcode', '')} {city}".strip(), details.get("country"))
+    return ", ".join(part for part in parts if part)
 
 
 def _search_text(provider: dict, address: str) -> str:
@@ -151,12 +175,14 @@ def _extract_result(payload: Any, provider: dict, address: str) -> GeocodingResu
 
     label_expr = provider.get("label_jmespath") or DEFAULT_LABEL_JMESPATH.get(provider.get("name"))
     label = jmespath.search(label_expr, payload) if label_expr else None
+    if provider.get("name") == "nominatim" and not provider.get("label_jmespath"):
+        label = _nominatim_label(payload) or label
     raw_label = str(label or "")
     label = strip_tags(raw_label).strip()
     if provider.get("verify_match", provider.get("name") == "geoadmin") and not matches_swiss_label(address, raw_label):
         raise NoGeocodingResultError(f"closest match '{label}' is a different address")
     attribution = provider.get("attribution", DEFAULT_ATTRIBUTION.get(provider.get("name"), ""))
-    return GeocodingResult(latitude, longitude, label, attribution)
+    return GeocodingResult(latitude, longitude, label, attribution, _title(provider))
 
 
 class _RelaxedTLSAdapter(HTTPAdapter):
@@ -317,6 +343,7 @@ def _providers_from_legacy_config() -> list[dict]:
             "params": {
                 "q": "{address}",
                 "format": "jsonv2",
+                "addressdetails": 1,
                 "limit": 1,
                 "email": contact_email or None,
             },
@@ -354,7 +381,14 @@ def get_browser_lookups(address: str, position: int = 0, names: list[str] | None
         for variant in address_variants(address):
             params = _render_template(provider.get("params", {}), _search_text(provider, variant), "")
             url = requests.Request("GET", provider.get("url"), params=params).prepare().url
-            lookups.append({"provider": provider.get("name", "unknown"), "url": url, "address": variant})
+            lookups.append(
+                {
+                    "provider": provider.get("name", "unknown"),
+                    "title": _title(provider),
+                    "url": url,
+                    "address": variant,
+                }
+            )
     return lookups
 
 
@@ -365,7 +399,7 @@ def read_browser_response(address: str, provider_name: str, payload: Any) -> Geo
             try:
                 return _extract_result(payload, provider, address)
             except NoGeocodingResultError as exc:
-                raise NoGeocodingResultError(str(exc), [provider_name]) from exc
+                raise NoGeocodingResultError(str(exc), [_title(provider)]) from exc
     raise GeocodingError(f"Unknown provider '{provider_name}'")
 
 
@@ -401,21 +435,21 @@ def geocode_address(
     errors = []
     no_result_count = 0
     for position, provider in enumerate(providers):
-        provider_name = provider.get("name", "unknown")
+        title = _title(provider)
         try:
             return _ask(provider, address, request_timeout, headers)
         except NoGeocodingResultError as exc:
             no_result_count += 1
-            errors.append(f"{provider_name}: {exc}")
+            errors.append(f"{title}: {exc}")
         except ProviderUnreachableError as exc:
             if stop_if_unreachable:
                 raise ProviderUnreachableError(str(exc), position) from exc
-            errors.append(f"{provider_name}: {exc}")
+            errors.append(f"{title}: {exc}")
         except GeocodingError as exc:
-            errors.append(f"{provider_name}: {exc}")
+            errors.append(f"{title}: {exc}")
 
     joined_errors = "; ".join(errors) if errors else "No geocoding provider configured."
     if no_result_count == len(providers):
-        asked = [provider.get("name", "unknown") for provider in providers]
+        asked = [_title(provider) for provider in providers]
         raise NoGeocodingResultError(f"No geocoding result found. {joined_errors}", asked)
     raise GeocodingError(f"No coordinates found. {joined_errors}")
