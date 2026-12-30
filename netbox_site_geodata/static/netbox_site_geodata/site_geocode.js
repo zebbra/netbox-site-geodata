@@ -346,14 +346,22 @@
         return "";
       }
       // Local time as YYYY-MM-DD HH:MM; "sv" is the locale with this format
-      return ", " + new Date(result.cached).toLocaleString("sv", { dateStyle: "short", timeStyle: "short" });
+      return "\n" + new Date(result.cached).toLocaleString("sv", { dateStyle: "short", timeStyle: "short" });
+    }
+
+    // Nominatim: one line per part, but the house number stays with the street. geoadmin: city on its own line
+    function addressLines(label) {
+      return label
+        .replace(/(^|, )(\d{1,3}\s?[a-z]?), /i, "$1$2 ")
+        .replace(/, /g, "\n")
+        .replace(/ (\d{4} \D+)$/, "\n$1");
     }
 
     function showResult(row, result) {
       var data = row.dataset;
       var box = row.querySelector("input[name='apply']");
-      row.querySelector(".geodata-label").textContent =
-        result.label + (result.attribution ? " (" + result.attribution + ")" : "") + cachedNote(result);
+      row.querySelector(".geodata-label").textContent = addressLines(result.label) + cachedNote(result);
+      row.querySelector(".geodata-source").textContent = result.attribution;
       var known = data.latitude !== "" && data.longitude !== "";
       if (known && Number(data.latitude) === Number(result.latitude) && Number(data.longitude) === Number(result.longitude)) {
         row.querySelector(".geodata-new").textContent = "unchanged";
@@ -448,6 +456,7 @@
         box.value = "";
         row.querySelector(".geodata-new").textContent = "";
         row.querySelector(".geodata-label").textContent = "";
+        row.querySelector(".geodata-source").textContent = "";
         row.querySelector(".geodata-label").title = "";
       });
       updateApply();
