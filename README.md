@@ -22,7 +22,7 @@ Nothing is saved until the form or the preview is saved. Uses the standard site 
 ## Install
 
 ```sh
-pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.7.0
+pip install git+https://github.com/zebbra/netbox-site-geodata.git@v0.7.1
 python manage.py collectstatic --no-input
 ```
 
